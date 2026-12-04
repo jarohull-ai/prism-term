@@ -26,7 +26,9 @@
 - 3D rotation and panel focus snapping
 - Real Vulkan rendering (not CSS fakes)
 
-https://github.com/jarohull-ai/prism-term/raw/main/docs/demo-prism-term.mp4
+**[📺 Watch Demo Video](https://github.com/jarohull-ai/prism-term/releases/download/v0.3.1-demo/demo-prism-term.mp4)** (22.1 MB MP4 — plays in browser or download)
+
+> See [Gallery](https://github.com/jarohull-ai/prism-term/wiki/Gallery) in the Wiki for more interactive demos and screenshots.
 
 **A terminal that actually uses your GPU.** Real 3D panels, real PTYs, real glass reflections. No Electron. No WebView. Just 17 MB of native Rust that makes `htop` feel like it belongs in a sci-fi movie.
 

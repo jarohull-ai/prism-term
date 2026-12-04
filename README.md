@@ -7,10 +7,10 @@
 **Native 3D beveled-glass terminal in Rust & Vulkan** — because flat tabs are so 2005 and your GPU deserves more than idling at 2% while you run `git status`.
 
 [![CI](https://github.com/jarohull-ai/prism-term/actions/workflows/ci.yml/badge.svg)](https://github.com/jarohull-ai/prism-term/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.3.0-#31f7a5)](https://github.com/jarohull-ai/prism-term/releases/tag/v0.3.0)
+[![Release](https://img.shields.io/badge/release-v0.3.0-%2331f7a5)](https://github.com/jarohull-ai/prism-term/releases/tag/v0.3.0)
 [![License](https://img.shields.io/badge/license-MIT-%2331f7a5)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.70%2B-%23ff6600)](https://www.rust-lang.org/)
-[![Vulkan](https://img.shields.io/badge/vulkan%20%2F%20wgpu-0.19-%234fc3ff)](https://wgpu.rs/)
+[![Vulkan](https://img.shields.io/badge/vulkan%2F%2Fwgpu-0.19-%234fc3ff)](https://wgpu.rs/)
 [![Wayland](https://img.shields.io/badge/wayland%2Fhyprland-native-%234fc3ff)](https://hyprland.org/)
 
 [Gallery](#the-four-views) · [Features](#features) · [Architecture](#architecture) · [Quick Start](#quick-start) · [Shortcuts](#shortcuts--gestures) · [Hyprland & Omarchy](#hyprland--omarchy)

@@ -19,7 +19,12 @@
 
 ---
 
-![Orbit 3D Mode](docs/screenshots/orbit-3d.png)
+## 🎬 Live Demo
+
+<video width="100%" controls>
+  <source src="docs/demo-prism-term.webm" type="video/webm">
+  Your browser doesn't support HTML5 video. <a href="docs/demo-prism-term.webm">Download demo</a>
+</video>
 
 **A terminal that actually uses your GPU.** Real 3D panels, real PTYs, real glass reflections. No Electron. No WebView. Just 17 MB of native Rust that makes `htop` feel like it belongs in a sci-fi movie.
 

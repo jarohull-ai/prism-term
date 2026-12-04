@@ -21,10 +21,12 @@
 
 ## 🎬 Live Demo
 
-<video width="100%" controls>
-  <source src="docs/demo-prism-term.webm" type="video/webm">
-  Your browser doesn't support HTML5 video. <a href="docs/demo-prism-term.webm">Download demo</a>
-</video>
+**40-second interactive demo showing:**
+- Orbit 3D carousel with real glass reflections
+- 3D rotation and panel focus snapping
+- Real Vulkan rendering (not CSS fakes)
+
+[📺 **Watch the demo →**](docs/demo-prism-term.webm) (7.8 MB WebM)
 
 **A terminal that actually uses your GPU.** Real 3D panels, real PTYs, real glass reflections. No Electron. No WebView. Just 17 MB of native Rust that makes `htop` feel like it belongs in a sci-fi movie.
 

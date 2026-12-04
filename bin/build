@@ -1,0 +1,7 @@
+#!/bin/bash
+# Build PRISM Terminal in release mode
+set -e
+cd "$(dirname "$0")/.."
+cargo build --release
+echo "Built successfully: target/release/prism-term"
+ls -lh target/release/prism-term

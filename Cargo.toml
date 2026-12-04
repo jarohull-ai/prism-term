@@ -1,0 +1,43 @@
+[package]
+name = "prism-term"
+version = "0.3.0"
+edition = "2021"
+license = "MIT"
+description = "Native 3D beveled-glass terminal emulator for Linux/Wayland/Hyprland — Rust, Vulkan (wgpu), 4 live views, i18n, and Multi-Touch."
+repository = "https://github.com/jarohull-ai/prism-term"
+readme = "README.md"
+keywords = ["terminal", "wayland", "hyprland", "wgpu", "3d"]
+categories = ["command-line-utilities", "gui"]
+
+[dependencies]
+# Windowing & GPU
+winit = "0.30"
+wgpu = "0.19"
+glyphon = "0.5"
+pollster = "0.3"
+bytemuck = { version = "1.14", features = ["derive"] }
+
+# Terminal engine
+alacritty_terminal = "0.24"
+
+# Math
+glam = "0.28"
+
+# Synchronization & concurrency
+parking_lot = "0.12"
+
+# Logging
+log = "0.4"
+env_logger = "0.11"
+
+[dev-dependencies]
+tempfile = "3.8"
+png = "0.17"
+
+[[bin]]
+name = "prism-term"
+path = "src/main.rs"
+
+[lib]
+name = "prism_term"
+path = "src/lib.rs"

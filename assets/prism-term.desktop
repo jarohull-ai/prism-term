@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=PRISM Terminal
+Comment=Real 2-Pass Vulkan Terminal with 3D Beveled Glass UI
+StartupWMClass=prism-term
+Icon=prism-term
+Exec=prism-term
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=terminal;shell;prism;3d;vulkan;

@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="glass-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#e0f2ff;stop-opacity:1" />
+      <stop offset="50%" style="stop-color:#a0d4f7;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#2d5aa0;stop-opacity:1" />
+    </linearGradient>
+    <radialGradient id="highlight" cx="30%" cy="30%">
+      <stop offset="0%" style="stop-color:#ffffff;stop-opacity:0.6" />
+      <stop offset="100%" style="stop-color:#ffffff;stop-opacity:0" />
+    </radialGradient>
+  </defs>
+
+  <!-- Outer beveled glass slab -->
+  <g>
+    <!-- Back face (dark) -->
+    <path d="M 20 50 L 50 20 L 100 20 L 70 50 Z" fill="#1a3a52" />
+    <path d="M 20 50 L 70 50 L 70 100 L 20 100 Z" fill="#1a3a52" />
+
+    <!-- Left face (medium) -->
+    <path d="M 20 50 L 20 100 L 50 100 L 50 50 Z" fill="#2d5aa0" />
+
+    <!-- Right face (medium) -->
+    <path d="M 50 20 L 100 20 L 100 70 L 50 70 Z" fill="#2d5aa0" />
+
+    <!-- Front face (glass gradient + highlight) -->
+    <path d="M 50 50 L 100 20 L 100 70 L 50 100 Z" fill="url(#glass-gradient)" />
+    <path d="M 50 50 L 100 20 L 100 70 L 50 100 Z" fill="url(#highlight)" />
+  </g>
+
+  <!-- Terminal grid lines on front face -->
+  <g stroke="#0d2635" stroke-width="0.5" opacity="0.4">
+    <!-- Horizontal lines -->
+    <line x1="55" y1="60" x2="95" y2="35" />
+    <line x1="55" y1="70" x2="95" y2="45" />
+    <line x1="55" y1="80" x2="95" y2="55" />
+    <line x1="55" y1="90" x2="95" y2="65" />
+
+    <!-- Vertical lines -->
+    <line x1="65" y1="50" x2="80" y2="65" />
+    <line x1="75" y1="45" x2="90" y2="60" />
+    <line x1="85" y1="40" x2="100" y2="55" />
+  </g>
+
+  <!-- Prism highlight - bright white corner -->
+  <ellipse cx="75" cy="40" rx="8" ry="6" fill="#ffffff" opacity="0.7" />
+
+  <!-- Terminal symbol (green) on glass -->
+  <text x="72" y="78" font-family="monospace" font-size="14" fill="#00ff00" opacity="0.8" text-anchor="middle">&gt;</text>
+</svg>

@@ -1,0 +1,5 @@
+#!/bin/bash
+# Run PRISM Terminal tests
+set -e
+cd "$(dirname "$0")/.."
+cargo test

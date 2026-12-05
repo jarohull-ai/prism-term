@@ -6,42 +6,50 @@
 
 **Native 3D beveled-glass terminal in Rust & Vulkan** — because flat tabs are so 2005 and your GPU deserves more than idling at 2% while you run `git status`.
 
-[![CI](https://github.com/jarohull-ai/prism-term/actions/workflows/ci.yml/badge.svg)](https://github.com/jarohull-ai/prism-term/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.3.0-%2331f7a5)](https://github.com/jarohull-ai/prism-term/releases/tag/v0.3.0)
-[![License](https://img.shields.io/badge/license-MIT-%2331f7a5)](LICENSE)
-[![Rust](https://img.shields.io/badge/rust-1.70%2B-%23ff6600)](https://www.rust-lang.org/)
-[![Vulkan](https://img.shields.io/badge/vulkan%2F%2Fwgpu-0.19-%234fc3ff)](https://wgpu.rs/)
-[![Wayland](https://img.shields.io/badge/wayland%2Fhyprland-native-%234fc3ff)](https://hyprland.org/)
+[![CI](https://img.shields.io/github/actions/workflow/status/jarohull-ai/prism-term/ci.yml?branch=main&style=flat-square&label=CI&logo=githubactions&logoColor=white)](https://github.com/jarohull-ai/prism-term/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/jarohull-ai/prism-term?style=flat-square&label=Release&color=00c896&logo=github&logoColor=white)](https://github.com/jarohull-ai/prism-term/releases/latest)
+[![License](https://img.shields.io/badge/License-MIT-00c896?style=flat-square)](LICENSE)
+[![Rust](https://img.shields.io/badge/Rust-stable-f97316?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![Vulkan](https://img.shields.io/badge/Vulkan-wgpu%200.19-0ea5e9?style=flat-square&logo=vulkan&logoColor=white)](https://wgpu.rs/)
+[![Wayland](https://img.shields.io/badge/Wayland-Hyprland-38bdf8?style=flat-square&logo=wayland&logoColor=white)](https://hyprland.org/)
 
-[Gallery](#the-four-views) · [Features](#features) · [Architecture](#architecture) · [Quick Start](#quick-start) · [Shortcuts](#shortcuts--gestures) · [Hyprland & Omarchy](#hyprland--omarchy)
+[Demo](#-live-demo) · [Views](#the-four-views) · [Features](#features) · [Architecture](#architecture) · [Quick Start](#quick-start) · [Shortcuts](#shortcuts--gestures) · [Hyprland & Omarchy](#hyprland--omarchy)
 
 </div>
 
 ---
 
+**A terminal that actually wakes your GPU up.** Real 3D beveled-glass panels, real PTYs, real Fresnel reflections. No Electron. No WebView. No 2 GB Chromium tab pretending to be a shell. Just **17 MB of native Rust** that makes `htop` feel like you're hacking a starship's warp core.
+
 ## 🎬 Live Demo
 
-**40-second interactive demo showing:**
-- Orbit 3D carousel with real glass reflections
-- 3D rotation and panel focus snapping
-- Real Vulkan rendering (not CSS fakes)
+40 seconds of unedited Vulkan glass — Orbit 3D carousel rotation, real Fresnel edge glints, and razor-sharp focus snapping:
 
-**[📺 Watch Demo Video](https://github.com/jarohull-ai/prism-term/releases/download/v0.3.1-demo/demo-prism-term.mp4)** (22.1 MB MP4 — plays in browser or download)
-
-> See [Gallery](https://github.com/jarohull-ai/prism-term/wiki/Gallery) in the Wiki for more interactive demos and screenshots.
-
-**A terminal that actually uses your GPU.** Real 3D panels, real PTYs, real glass reflections. No Electron. No WebView. Just 17 MB of native Rust that makes `htop` feel like it belongs in a sci-fi movie.
+**[📺 Watch Demo Video (MP4, 22 MB)](https://github.com/jarohull-ai/prism-term/releases/download/v0.3.1-demo/demo-prism-term.mp4)** *(plays directly in browser or downloads from GitHub Releases)*
 
 ---
 
 ## The Four Views
 
+Because sometimes you want a 3D glass orbit, and sometimes you just need to stare down a 400-line Rust compiler error in fullscreen.
+
 | **View** | **Screenshot** | **What You Get** |
 |----------|----------------|-----------------|
-| **Orbit 3D** | ![Orbit](docs/screenshots/orbit-3d.png) | Carousel ring of glass panels orbiting in 3D space. Drag with right-mouse to rotate, active panel snaps to front for razor focus. Inertia coasting on release. |
-| **Flip 3D** | ![Flip](docs/screenshots/flip-3d.png) | Windows Flip 3D reimagined in glass. Diagonal depth stack with Alt-Tab-style cycling. Smooth exponential animations between panels. |
-| **Grid Mode** | ![Grid](docs/screenshots/grid-mode.png) | Traditional tiled layout—but rendered as 3D glass slabs with Fresnel reflections. Maximize one panel to 95% viewport with pinch-out. |
-| **Focus Mode** | ![Focus](docs/screenshots/focus-help.png) | Active panel zooms to fullscreen with help overlay. Inactive panels fade to shadows. For when you're in the zone. Toggle with `Alt+Enter`, `F4`, or double-tap. |
+| **Orbit 3D** (`F1`) | ![Orbit 3D](docs/screenshots/orbit-3d.png) | A floating ring of glass panels orbiting in 3D space. Right-drag (or swipe) to spin with smooth inertia; the active panel snaps dead-center at `0°` for crisp legibility. |
+| **Flip 3D** (`F2`) | ![Flip 3D](docs/screenshots/flip-3d.png) | Remember Windows Vista Flip 3D? Same energy, except it runs at 60+ FPS on native Vulkan instead of melting your laptop fan. |
+| **Grid Mode** (`F3`) | ![Grid Mode](docs/screenshots/grid-mode.png) | Classic tiled overview — still rendered as chamfered 3D glass slabs with live Fresnel edges, for when you need eyes on logs, builds, and shells at once. |
+| **Focus Mode** (`F4`) | ![Focus Mode](docs/screenshots/focus-help.png) | Active panel expands to ~95% viewport with dynamic PTY resize while background panels fade out. Toggle with `F4`, `Alt+Enter`, double-click on the tab bar, or pinch-out. |
+
+---
+
+## What It Is **NOT**
+
+| | PRISM Terminal | Browser-in-a-Trenchcoat Terminal |
+|---|---|---|
+| **Runtime** | Native Rust + Vulkan (`wgpu`) | Bundles an entire web browser to print ASCII |
+| **Binary size** | ~17 MB | *"Hope you have fiber internet"* |
+| **Idle panels** | 0 GPU Pass 1 work (dirty-cached by PTY generation) | Quietly reheating your coffee |
+| **3D glass** | Real 45° beveled mesh + WGSL Fresnel & Blinn-Phong shader | CSS `backdrop-filter` and a prayer |
 
 ---
 
@@ -49,79 +57,78 @@
 
 | **Subsystem** | **What It Actually Does** |
 |---------------|--------------------------|
-| **2-Pass Vulkan Glass** | Pass 1: offscreen 2D terminal text (glyphon + dirty cache). Pass 2: 3D beveled glass slabs with Fresnel shader, specular glints, Wayland PreMultiplied surface for Hyprland blur. |
-| **Real PTY Engine** | Full alacritty_terminal 0.24 integration with scrollback, 24-bit ANSI colors, mouse tracking, bracketed paste, AltGr UTF-8 (ą ć ę ł ń ó ś ź ż ä ö ü ß é è ç ñ). |
-| **Daily Driver Tools** | URL detection & `xdg-open`, text selection (LMB drag / double-click / triple-click), live Git branch per panel, activity dots, clipboard sync via `wl-copy`/`wl-paste`. |
-| **5-Language i18n** | English, Polish, Deutsch, Español, Français. Full keyboard shortcut localization. Cycle with `Ctrl+Shift+L`. |
-| **Multi-Touch** | Tap (select), double-tap (toggle focus), horizontal swipe (rotate with inertia), vertical swipe (scroll), pinch (zoom/switch modes). |
-| **Persistent Config** | `~/.config/prism-term/config.toml` stores font size (10–28px), glass density (0.45–0.98), language, view mode, auto-panel preference. |
-| **Omarchy Integration** | Reads live accent color from `~/.local/state/omarchy/current/theme/colors.toml` for theme-aware glass reflections. |
-
----
-
-## What It Is **NOT**
-
-- ❌ **Not Electron.** No 2 GB memory footprint. This is 17 MB.
-- ❌ **Not a browser.** No CSS mockup pretending to be a terminal. This renders actual PTY output with real Vulkan glass.
-- ❌ **Not flat.** Every pixel reflects light. Glass density is adjustable in real-time.
-- ❌ **Not locked to one layout.** Four distinct 3D view modes. Rotate freely or snap to grid.
+| **2-Pass Vulkan Glass** | **Pass 1:** offscreen 2D terminal text (`glyphon 0.5` + dirty cache). **Pass 2:** 3D beveled glass slabs with Fresnel grazing reflections, dual specular glints, and Wayland `PreMultiplied` alpha for real Hyprland blur. |
+| **Real PTY Engine** | Powered by `alacritty_terminal 0.24` — full scrollback with GPU scrollbar, 24-bit TrueColor ANSI, TUI mouse tracking (vim/htop safe), bracketed paste, clean auto-close on `exit`, and proper `AltGr` UTF-8 (`ą ć ę ł ń ó ś ź ż ä ö ü ß é è ç ñ`). |
+| **Daily Driver Tools** | Mouse text selection (LMB drag / double-click word / triple-click line), Wayland clipboard (`wl-copy` / `wl-paste` + MMB primary), scrollback search (`Ctrl+Shift+F`), clickable `Ctrl+Click` URLs (`xdg-open`), drag-and-drop shell-quoted file paths, live Git branch per panel, and Bell/activity dots. |
+| **5-Language i18n** | Zero-dependency localization in **English, Polski, Deutsch, Español, Français**. Auto-detects `~/.config/omarchy/language` or `LANG`, and switches live via `[EN]` HUD pill or `Ctrl+Shift+L`. |
+| **Native Multi-Touch** | Full `WindowEvent::Touch` state machine: tap HUD/tabs, double-tap tab bar for Focus, horizontal swipe to spin Orbit 3D with inertia, vertical swipe to scroll history, and 2-finger pinch-out/in for Focus ↔ 3D. |
+| **Persistent Config** | `~/.config/prism-term/config.toml` remembers your language, font size, glass density, default view, startup panel count, and auto-panel toggle. |
+| **Live Omarchy Theme** | Watches `~/.local/state/omarchy/current/theme/colors.toml` and tints edge reflections, active rim glow, selection highlights, and HUD accents live. |
 
 ---
 
 ## Architecture
 
+*Yes, your terminal now has a 2-pass Vulkan render pipeline with chamfered 3D normals. No, we are not sorry.*
+
 ```mermaid
 flowchart LR
-    PTY["PTY<br/>alacritty_terminal"]
-    P1["<b>Pass 1: Offscreen 2D</b><br/>glyphon text rendering<br/>+ dirty cache"]
-    P2["<b>Pass 2: 3D Bevel Glass</b><br/>Fresnel WGSL shader<br/>Depth32Float<br/>HUD overlay"]
+    PTY["PTY Engine<br/>alacritty_terminal"]
+    P1["<b>Pass 1: Offscreen 2D</b><br/>glyphon 0.5 text + selection<br/>dirty-cached per panel"]
+    P2["<b>Pass 2: 3D Bevel Glass</b><br/>Fresnel WGSL shader<br/>Depth32Float + HUD"]
     Surface["Wayland PreMultiplied<br/>+ Hyprland Blur"]
-    
+
     PTY --> P1
     P1 --> P2
     P2 --> Surface
 ```
 
-**Pipeline detail:**
-1. **PTY** (`alacritty_terminal`): Runs real shell, captures grid + scrollback
-2. **Pass 1** (offscreen 2D): Render terminal text to `1024×640` RGBA8 texture using glyphon. Only re-render on content change (dirty tracking).
-3. **Pass 2** (3D glass): Render beveled slabs with Pass 1 texture mapped to front face. Fresnel WGSL shader applies:
-   - Front: transparent glass + vertical sheen + specular highlight
-   - Beveled edges: 45° chamfered with dynamic Fresnel grazing reflection + dual Blinn-Phong specular glints
-   - Back/rim: dark smoked edge + accent rim glow on active panel
-   - Active panel snaps to 0° rotation for razor-sharp legibility at center screen
-4. **Wayland surface**: PreMultiplied alpha → Hyprland blur behind glass
+1. **PTY (`alacritty_terminal`)**: Spawns your real `$SHELL`, tracks `/proc/<pid>/cwd` and `.git/HEAD`, and increments a lock-free atomic `generation()` counter on output.
+2. **Pass 1 (Offscreen 2D)**: Renders tab bar, ANSI cells, selection, search matches, scrollbar, and `glyphon` text into a per-panel RGBA8 texture — skipped completely when a panel is idle.
+3. **Pass 2 (3D Glass Scene)**: Maps each panel texture onto a procedural watertight 45° beveled slab mesh. `bevel_glass.wgsl` handles Fresnel edge sheen, dual specular glints, and active-panel rim glow while snapping the active panel to `0°`.
+4. **Compositing**: Transparent Wayland `PreMultiplied` surface lets Hyprland blur whatever chaos is on your desktop behind the glass.
 
 ---
 
 ## Quick Start
 
+### Dependencies (Linux / Wayland)
+- Rust toolchain (`stable`) + Vulkan-capable GPU driver (Mesa RADV, NVIDIA, Intel ANV)
+- `wl-clipboard` (`wl-copy`, `wl-paste`) for Wayland clipboard sync
+- `xdg-utils` (`xdg-open`) for `Ctrl+Click` URLs
+
 ```bash
-# Build from source
+# Clone & build release binary
+git clone https://github.com/jarohull-ai/prism-term.git
+cd prism-term
 cargo build --release
 
-# Run
+# Run right away
 ./bin/run
 
-# Or install system-wide
+# Or install to ~/.local/bin + desktop launcher (zero sudo required!)
 ./bin/install
+```
 
-# CLI flags
-prism-term --single           # Single-panel mode (no multi-panel UI)
-prism-term --cwd /path       # Start in specific directory
-prism-term --lang de         # Start with German (en/pl/de/es/fr)
+### CLI Flags
+
+```bash
+prism-term --single           # Start with 1 panel instead of 3
+prism-term --cwd ~/Work       # Start in a specific directory
+prism-term --lang pl          # Override UI language (en / pl / de / es / fr)
 ```
 
 ### Configuration
 
-Edit `~/.config/prism-term/config.toml`:
+Edit `~/.config/prism-term/config.toml` (also auto-updated when you switch language live):
 
 ```toml
-language = "en"              # en, pl, de, es, fr
-font_size = 15.0             # 10–28px
-glass_density = 0.78         # 0.45–0.98
-default_view = "Orbit3D"     # Orbit3D, Flip3D, Grid, Focus
-auto_panel = false           # Auto-create panels on git repo change
+language = "en"                        # en, pl, de, es, fr
+font_size = 15.0                       # 10.0 – 28.0 px
+glass_density = 0.78                   # 0.45 – 0.98
+default_view = "Orbit3D"               # Orbit3D, Flip3D, Grid, Focus
+startup_panels = 3                     # 1 – 16
+auto_panel_on_project_change = false   # Spawn a new panel when cd'ing into a new Git repo
 ```
 
 ---
@@ -132,77 +139,83 @@ auto_panel = false           # Auto-create panels on git repo change
 
 | **Keys** | **Action** |
 |----------|-----------|
-| `F1` | Orbit 3D layout |
-| `F2` | Flip 3D layout |
-| `F3` | Grid mode |
-| `F4` / `Alt+Enter` | Toggle Focus mode |
+| `F1` / `Alt+1` | Orbit 3D carousel |
+| `F2` / `Alt+2` | Flip 3D depth stack |
+| `F3` / `Alt+3` | Grid mode |
+| `F4` / `Alt+Enter` | Toggle Focus mode (fullscreen active panel) |
 
-### Panel & Tab Control
+### Panels & Tabs
 
 | **Keys** | **Action** |
 |----------|-----------|
-| `Alt+←` / `→` | Previous / next panel |
-| `Ctrl+Shift+N` | New panel |
+| `Alt+←` / `Alt+→` | Previous / next panel |
+| `Ctrl+Shift+N` | New panel (inherits active CWD) |
 | `Ctrl+Shift+T` | New tab in active panel |
-| `Ctrl+Shift+W` | Close tab |
-| `Ctrl+Tab` | Cycle active tab |
-| `Ctrl+Shift+Q` | Quit |
+| `Ctrl+Shift+W` | Close active tab (or panel if last tab) |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab in panel |
+| `Ctrl+Shift+A` | Toggle auto-panel on Git repo change |
+| `Ctrl+Shift+Q` | Quit cleanly |
 
-### Text & Input
+### Text, Search & Appearance
 
 | **Keys** | **Action** |
 |----------|-----------|
-| `Ctrl+Click` | Open URL under cursor |
-| `Ctrl+Shift+C` / `V` | Copy / paste (Wayland clipboard) |
-| `Ctrl+Shift+F` | Search terminal history |
-| `Ctrl+=` / `-` / `0` | Font zoom in / out / reset |
+| `Ctrl+Shift+C` / `V` | Copy selection / Bracketed Paste (Wayland clipboard) |
+| `Ctrl+Shift+F` | Search scrollback (`Enter` / `Shift+Enter` / `Esc`) |
+| `Shift+PgUp` / `PgDn` / `Home` / `End` | Scroll terminal history |
+| `Ctrl+Click` | Open URL under cursor (`xdg-open`) |
+| `Ctrl+=` / `-` / `0` | Font zoom in / out / reset (auto-resizes PTY) |
 | `Ctrl+Shift+[` / `]` | Glass density down / up |
+| `Ctrl+Shift+L` | Cycle UI language (`EN → PL → DE → ES → FR`) |
+| `F12` / `Ctrl+Shift+H` | Toggle shortcuts help overlay |
 
-### Gestures & HUD
+### Mouse & Multi-Touch
 
-| **Gesture / Keys** | **Action** |
-|-------------------|-----------|
-| **LMB drag** | Select text |
-| **Double-click** | Select word (tab) / Toggle Focus mode (panel) |
-| **Triple-click** | Select line |
-| **RMB** | Context menu (copy, paste, search, new tab/panel, close) |
-| **MMB** | Paste primary selection |
-| **Scroll** / `Shift+PgUp/Dn` | Scroll active panel |
-| **RMB drag** | Rotate panels (Orbit/Flip mode) |
-| **Horizontal swipe** | Rotate with inertia coasting |
-| **Vertical swipe** | Scroll active panel |
-| **Pinch out** | Switch to Focus mode |
-| **Pinch in** | Return to Orbit3D/Flip3D |
-| `Ctrl+Shift+L` | Cycle language |
-| `F12` / `Ctrl+Shift+H` | Toggle help overlay |
-| `Ctrl+Shift+A` | Toggle auto-panel |
+| **Gesture** | **Action** |
+|-------------|-----------|
+| **LMB drag** | Select text in active panel |
+| **Double-click** | Select word/URL *(in terminal)* · Toggle Focus *(on tab bar)* |
+| **Triple-click** | Select entire line |
+| **RMB short click** (`<6 px`) | Glass context menu (Copy, Paste, Search, New Tab/Panel, Focus, Close) |
+| **RMB drag** (`>=6 px`) | Rotate 3D carousel (protected when TUI mouse-tracking is active) |
+| **MMB click** | Paste Wayland primary selection |
+| **Mouse wheel** / `Alt+Wheel` | Scroll history / cycle panels |
+| **File Drag & Drop** | Inserts shell-quoted path into active PTY |
+| **1-finger swipe** (H / V) | Spin 3D carousel with inertia / scroll history |
+| **2-finger pinch** (out / in) | Enter Focus mode / return to 3D view |
 
 ---
 
 ## Hyprland & Omarchy
 
-PRISM Terminal is built for **Hyprland** with native Wayland integration. The transparent glass benefits from Hyprland's optional background blur:
+PRISM Terminal renders with `decorations = false` and Wayland `PreMultiplied` alpha so the glass panels float cleanly over your desktop blur.
 
+**Standard `hyprland.conf`:**
+```ini
+windowrulev2 = noborder, class:^(prism-term)$
+windowrulev2 = noshadow, class:^(prism-term)$
+windowrulev2 = noblur 0, class:^(prism-term)$
+```
+
+**Omarchy (`~/.config/hypr/hyprland.lua`):**
 ```lua
--- hyprland.conf
-o.window("PRISM Terminal", {
-  opacity = 0.95,
-  animation = "fade 0.3"
+o.window("^prism-term$", {
+  border_size = 0,
+  no_shadow = true,
+  no_blur = false,
 })
 ```
 
-**Accent color sync** via [Omarchy](https://github.com/jarohull-ai/ASTRA-2.0):
-
-PRISM reads live theme colors from `~/.local/state/omarchy/current/theme/colors.toml` and applies them to glass reflections, HUD pills, and active panel rim glow. No config needed—just run Omarchy.
+**Live accent color sync** via [Omarchy](https://omarchy.org): PRISM automatically reads `~/.local/state/omarchy/current/theme/colors.toml` and adapts glass rim glow, active tab accents, and HUD highlights whenever you switch themes — zero restarts needed.
 
 ---
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT — do cool stuff with it, just don't blame us if you spend 20 minutes spinning your `cargo test` window in Orbit 3D. See [LICENSE](LICENSE).
 
 ---
 
-**Built with:** Rust 1.70+, wgpu 0.19 (Vulkan), glyphon 0.5, alacritty_terminal 0.24, wayland-client, smithay-client-toolkit.
+**Built with:** Rust (`stable`), `winit 0.30`, `wgpu 0.19` (Vulkan), `glyphon 0.5`, `alacritty_terminal 0.24`, `glam 0.28`.
 
-**Tested on:** Hyprland + Wayland, AMD RDNA2+, NVIDIA RTX series.
+**Tested on:** Hyprland + Wayland on AMD Radeon RX 9060 XT (RADV Vulkan). If your GPU was manufactured after the Obama administration and speaks Vulkan, you're good.

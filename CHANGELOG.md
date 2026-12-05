@@ -1,42 +1,36 @@
 # Changelog
 
-All notable changes to this project will be documented in this file.
+All notable changes to PRISM Terminal are documented in this file.
 
 ## [0.3.0] - 2026-12-04
 
 ### Added
-- Complete 2-pass Vulkan renderer (PanelRenderer + ScenePass)
-- 4 render modes: Orbit3D, Flip3D, Grid, Focus
-- Frosted beveled-glass visual design with Fresnel specular highlights
-- Multi-language HUD support (English, German, Polish)
-- Context menus and search bar overlays
-- Dynamic help modal overlay (F12 / UI pill)
-- Rich text selection, search highlights, URL detection, tab activity indicators
-- GPU-accelerated scrollbar rendering
-- Full i18n infrastructure
-- Comprehensive GPU integration tests
+- 5-language zero-dependency i18n (`en`, `pl`, `de`, `es`, `fr`) with live switching (`Ctrl+Shift+L` / HUD pill) and Omarchy/system language auto-detection
+- Mouse text selection (LMB drag, double-click word/URL, triple-click line), Wayland clipboard (`wl-copy`/`wl-paste` + MMB primary), and Bracketed Paste
+- Glass right-click context menu (`<6 px` click) while preserving RMB-drag (`>=6 px`) 3D carousel rotation
+- Full PTY scrollback (`MouseWheel`, `Shift+PgUp/PgDn/Home/End`), GPU scrollbar, and scrollback search (`Ctrl+Shift+F`)
+- Clickable `Ctrl+Click` URLs (`xdg-open`), drag-and-drop shell-quoted file paths (`DroppedFile`), and Bell/activity dots on inactive tabs & panels
+- Native Multi-Touch gesture state machine (`WindowEvent::Touch`: tap, double-tap, inertial horizontal swipe, vertical scrollback swipe, 2-finger pinch Focus ↔ 3D)
+- Persistent `~/.config/prism-term/config.toml` and CLI flags (`--single`, `--cwd`, `--lang`)
+- User-level Omarchy launcher integration (`assets/prism-term.svg`, `assets/prism-term.desktop`, `bin/install`)
 
-### Changed
-- Updated license to MIT (from MIT OR Apache-2.0)
-- Enhanced metadata and project description
-- Improved repository structure for public release
+### Fixed
+- `AltGr` UTF-8 diacritics handling (no spurious `ESC` prefix on non-ASCII characters)
+- Clean auto-closing of exited tabs/panels (`exit` / `Ctrl+D`) and proper child process reaping for `wl-copy` / `xdg-open`
+- Unified `CellMetrics` between Pass 1 rendering, PTY grid calculation, and UV-to-cell hit-testing
+- Dirty-cache gating to skip `session.snapshot()` on idle panels
 
-## [0.2.0] - 2026-11-01
-
-### Added
-- Complete 3D layout engine with smooth exponential-damping animations
-- ViewMode implementations: Orbit3D, Flip3D, Grid
-- RMB drag detection with 6px threshold and modifier overrides
-- Snap-to-nearest-panel on release
-- Procedural beveled glass slab mesh generation with proper normals
-- Full workspace manager with panel/tab lifecycle
-
-## [0.1.0] - 2026-10-15
+## [0.2.0] - 2026-12-04
 
 ### Added
-- Initial project scaffolding
-- PTY engine with Git detection (branch/SHA parsing)
-- Terminal snapshot generation with dirty tracking
-- Workspace panel and tab manager
-- Core math library integration (glam)
-- Base project structure and dependencies
+- `ViewMode::Focus` (`F4`, `Alt+Enter`, tab-bar double-click) with dynamic Pass 1 texture & PTY resize
+- Borderless floating glass window (`decorations = false`) with Hyprland/Omarchy blur support
+- Clickable glass bottom HUD pills, live font zoom (`Ctrl+=`/`-`/`0`), and centered `F12` help modal
+
+## [0.1.0] - 2026-12-04
+
+### Added
+- Native 2-pass Rust + Vulkan (`wgpu 0.19` + `glyphon 0.5`) beveled-glass terminal renderer
+- Real `alacritty_terminal` PTY engine with `/proc/<pid>/cwd` and Git branch detection
+- Three animated 3D layouts (`Orbit3D`, `Flip3D`, `Grid`), procedural 45° beveled glass slab mesh, and Fresnel WGSL shader
+- Live Omarchy accent color sync (`~/.local/state/omarchy/current/theme/colors.toml`)

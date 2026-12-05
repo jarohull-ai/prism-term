@@ -3,9 +3,9 @@
 # Build and install locally from this directory with:
 #   makepkg -si
 #
-# The checksum below is temporarily set to 'SKIP' until tag v0.3.2 is pushed;
-# pin the real v0.3.2.tar.gz SHA-256 right after tagging (e.g. via 'updpkgsums'),
-# then regenerate .SRCINFO with 'makepkg --printsrcinfo > .SRCINFO'.
+# The checksum below pins the tagged v0.3.2 source tarball. After bumping pkgver, run
+# 'updpkgsums' to refresh it, then regenerate .SRCINFO with
+# 'makepkg --printsrcinfo > .SRCINFO'.
 
 pkgname=prism-term
 pkgver=0.3.2
@@ -19,8 +19,7 @@ makedepends=('cargo')
 optdepends=('wl-clipboard: Wayland clipboard integration (wl-copy and wl-paste)'
             'xdg-utils: open URLs with Ctrl+Click (xdg-open)')
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
-# Temporary SKIP until tag v0.3.2 is pushed and the real v0.3.2.tar.gz SHA-256 is pinned
-sha256sums=('SKIP')
+sha256sums=('c828a8314becf465383acb3c7ee255874ad4a7fc31d90c643b18834689cd2da2')
 
 prepare() {
   cd "${pkgname}-${pkgver}"

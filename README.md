@@ -25,7 +25,13 @@
 
 40 seconds of unedited Vulkan glass — Orbit 3D carousel rotation, real Fresnel edge glints, and razor-sharp focus snapping:
 
-**[📺 Watch Demo Video (MP4, 22 MB)](https://github.com/jarohull-ai/prism-term/releases/download/v0.3.1-demo/demo-prism-term.mp4)** *(plays directly in browser or downloads from GitHub Releases)*
+<div align="center">
+  <a href="https://github.com/jarohull-ai/prism-term/releases/download/v0.3.1-demo/demo-prism-term.mp4">
+    <img src="docs/demo-preview.webp" width="840" alt="PRISM Terminal 3D Vulkan Glass Live Demo" />
+  </a>
+  <br />
+  <sub>Click the preview above to watch / download the full <b>1920×1024 @ 60 FPS MP4</b> (22 MB)</sub>
+</div>
 
 ---
 

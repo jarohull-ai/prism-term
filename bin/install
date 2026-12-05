@@ -1,14 +1,52 @@
 #!/bin/bash
-# PRISM Terminal user-level install script (NO sudo required)
-set -e
+# PRISM Terminal user-level install script (NO sudo required).
+#
+# Usage:
+#   ./bin/install              Build a fresh release binary, then install it.
+#   ./bin/install --no-build   Install the existing target/release/prism-term as-is.
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
+BINARY="$PROJECT_ROOT/target/release/prism-term"
+
+DO_BUILD=1
+for arg in "$@"; do
+    case "$arg" in
+        --no-build)
+            DO_BUILD=0
+            ;;
+        -h|--help)
+            echo "Usage: $0 [--no-build]"
+            echo ""
+            echo "  --no-build   Skip 'cargo build --release' and install the existing binary."
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $arg" >&2
+            echo "Usage: $0 [--no-build]" >&2
+            exit 1
+            ;;
+    esac
+done
 
 # Determine install directories
 BIN_DIR="${HOME}/.local/bin"
 ICONS_DIR="${HOME}/.local/share/icons/hicolor/scalable/apps"
 APPS_DIR="${HOME}/.local/share/applications"
+
+# Always rebuild by default so a 'git pull' never leaves a stale binary installed.
+if [ "$DO_BUILD" -eq 1 ]; then
+    echo "Building release binary (cargo build --release)..."
+    (cd "$PROJECT_ROOT" && cargo build --release)
+else
+    echo "Skipping build because --no-build was passed."
+fi
+
+if [ ! -f "$BINARY" ]; then
+    echo "Error: $BINARY does not exist. Run ./bin/install without --no-build first." >&2
+    exit 1
+fi
 
 echo "Installing PRISM Terminal to user directories..."
 
@@ -17,22 +55,13 @@ mkdir -p "$BIN_DIR"
 mkdir -p "$ICONS_DIR"
 mkdir -p "$APPS_DIR"
 
-# Build release if not present
-if [ ! -f "$PROJECT_ROOT/target/release/prism-term" ]; then
-    echo "Building release binary..."
-    cd "$PROJECT_ROOT"
-    cargo build --release
-fi
-
 # Copy binary
 echo "Installing binary to $BIN_DIR/prism-term"
-cp "$PROJECT_ROOT/target/release/prism-term" "$BIN_DIR/prism-term"
-chmod +x "$BIN_DIR/prism-term"
+install -m 755 "$BINARY" "$BIN_DIR/prism-term"
 
 # Copy icon
 echo "Installing icon to $ICONS_DIR/prism-term.svg"
-cp "$PROJECT_ROOT/assets/prism-term.svg" "$ICONS_DIR/prism-term.svg"
-chmod 644 "$ICONS_DIR/prism-term.svg"
+install -m 644 "$PROJECT_ROOT/assets/prism-term.svg" "$ICONS_DIR/prism-term.svg"
 
 # Install desktop file with expanded Exec path
 echo "Installing desktop file to $APPS_DIR/prism-term.desktop"
@@ -43,7 +72,7 @@ chmod 644 "$APPS_DIR/prism-term.desktop"
 # Update desktop database if available
 if command -v update-desktop-database > /dev/null 2>&1; then
     echo "Updating desktop database..."
-    update-desktop-database "$APPS_DIR"
+    update-desktop-database "$APPS_DIR" || true
 fi
 
 # Update icon cache if available

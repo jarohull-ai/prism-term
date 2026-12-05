@@ -1,0 +1,66 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build and publish (for example v0.3.1)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  linux-x86_64:
+    name: Linux x86_64 release build
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libwayland-dev libxkbcommon-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Strip binary
+        run: strip target/release/prism-term
+
+      - name: Package tarball and checksums
+        run: |
+          set -euo pipefail
+          NAME="prism-term-${TAG}-linux-x86_64"
+          mkdir -p "dist/${NAME}/assets"
+          cp target/release/prism-term "dist/${NAME}/"
+          cp assets/prism-term.svg assets/prism-term.desktop "dist/${NAME}/assets/"
+          cp LICENSE README.md "dist/${NAME}/"
+          tar -C dist -czf "dist/${NAME}.tar.gz" "${NAME}"
+          (cd dist && sha256sum "${NAME}.tar.gz" > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+          echo "ARCHIVE=dist/${NAME}.tar.gz" >> "$GITHUB_ENV"
+
+      - name: Create or update GitHub Release
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "Release $TAG exists, uploading assets."
+          else
+            echo "Release $TAG does not exist yet, creating it."
+            gh release create "$TAG" --verify-tag --title "PRISM Terminal $TAG" --generate-notes \
+              || echo "Release creation failed (it may have been created concurrently), uploading anyway."
+          fi
+          gh release upload "$TAG" "$ARCHIVE" dist/SHA256SUMS.txt --clobber

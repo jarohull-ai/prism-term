@@ -7,7 +7,7 @@
 **Native 3D beveled-glass terminal in Rust & Vulkan** — because flat tabs are so 2005 and your GPU deserves more than idling at 2% while you run `git status`.
 
 [![CI](https://img.shields.io/github/actions/workflow/status/jarohull-ai/prism-term/ci.yml?branch=main&style=flat-square&label=CI&logo=githubactions&logoColor=white)](https://github.com/jarohull-ai/prism-term/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/jarohull-ai/prism-term?style=flat-square&label=Release&color=00c896&logo=github&logoColor=white)](https://github.com/jarohull-ai/prism-term/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v0.3.1-00c896?style=flat-square&logo=github&logoColor=white)](https://github.com/jarohull-ai/prism-term/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-00c896?style=flat-square)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-stable-f97316?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Vulkan](https://img.shields.io/badge/Vulkan-wgpu%200.19-0ea5e9?style=flat-square&logo=vulkan&logoColor=white)](https://wgpu.rs/)
@@ -26,7 +26,7 @@
 40 seconds of unedited Vulkan glass — Orbit 3D carousel rotation, real Fresnel edge glints, and razor-sharp focus snapping:
 
 <div align="center">
-  <a href="https://github.com/jarohull-ai/prism-term/releases/download/v0.3.1-demo/demo-prism-term.mp4">
+  <a href="https://github.com/jarohull-ai/prism-term/releases/download/v0.3.1/demo-prism-term.mp4">
     <img src="docs/demo-preview.webp" width="840" alt="PRISM Terminal 3D Vulkan Glass Live Demo" />
   </a>
   <br />
@@ -99,22 +99,53 @@ flowchart LR
 ## Quick Start
 
 ### Dependencies (Linux / Wayland)
-- Rust toolchain (`stable`) + Vulkan-capable GPU driver (Mesa RADV, NVIDIA, Intel ANV)
+- Vulkan-capable GPU driver (Mesa RADV, NVIDIA, Intel ANV)
 - `wl-clipboard` (`wl-copy`, `wl-paste`) for Wayland clipboard sync
 - `xdg-utils` (`xdg-open`) for `Ctrl+Click` URLs
+- Rust toolchain (`stable`), only if you build from source
+
+Pick your poison — all three roads lead to the same glass:
+
+#### 1. Prebuilt Linux x86_64 binary (fastest)
+
+Grab `prism-term-v0.3.1-linux-x86_64.tar.gz` and `SHA256SUMS.txt` from [Releases](https://github.com/jarohull-ai/prism-term/releases/latest):
 
 ```bash
-# Clone & build release binary
+sha256sum -c SHA256SUMS.txt
+tar xzf prism-term-v0.3.1-linux-x86_64.tar.gz
+cd prism-term-v0.3.1-linux-x86_64
+./prism-term
+```
+
+#### 2. Arch Linux (`packaging/PKGBUILD`)
+
+Builds the tagged release from source and installs it system-wide, including the desktop launcher and icon:
+
+```bash
+git clone https://github.com/jarohull-ai/prism-term.git
+cd prism-term/packaging
+makepkg -si
+```
+
+#### 3. Build from source (`./bin/install`)
+
+```bash
 git clone https://github.com/jarohull-ai/prism-term.git
 cd prism-term
-cargo build --release
 
-# Run right away
-./bin/run
-
-# Or install to ~/.local/bin + desktop launcher (zero sudo required!)
+# Builds a fresh release binary, then installs it to ~/.local/bin + desktop launcher (zero sudo required!)
 ./bin/install
+
+# Or just build and run right away without installing
+cargo build --release
+./bin/run
 ```
+
+`./bin/install` always runs `cargo build --release` first, so a `git pull` can never sneak a stale binary onto your `$PATH`. Pass `--no-build` only if you really want to install whatever is already in `target/release/`.
+
+### GPU & CI Note
+
+PRISM needs a real Vulkan GPU — there is no software fallback, and no, `llvmpipe` does not count as a starship. The end-to-end renderer test (`tests/gpu_pipeline.rs`) compiles both WGSL shaders and reads rendered pixels back, so it runs locally with `cargo test` on actual Vulkan hardware. GitHub CI runners have no GPU, so CI runs `cargo test --lib --bins` (plus `fmt` and `clippy`), and release binaries are built on `ubuntu-latest` by `.github/workflows/release.yml`.
 
 ### CLI Flags
 
@@ -196,14 +227,7 @@ auto_panel_on_project_change = false   # Spawn a new panel when cd'ing into a ne
 
 PRISM Terminal renders with `decorations = false` and Wayland `PreMultiplied` alpha so the glass panels float cleanly over your desktop blur.
 
-**Standard `hyprland.conf`:**
-```ini
-windowrulev2 = noborder, class:^(prism-term)$
-windowrulev2 = noshadow, class:^(prism-term)$
-windowrulev2 = noblur 0, class:^(prism-term)$
-```
-
-**Omarchy (`~/.config/hypr/hyprland.lua`):**
+**Omarchy (Lua config — `~/.config/hypr/hyprland.lua`):**
 ```lua
 o.window("^prism-term$", {
   border_size = 0,
@@ -211,6 +235,24 @@ o.window("^prism-term$", {
   no_blur = false,
 })
 ```
+
+**Standard Hyprland 0.55+ (Lua config — `~/.config/hypr/hyprland.lua`):**
+```lua
+hl.window_rule({
+  name = "prism-term-glass",
+  match = { class = "^prism-term$" },
+  border_size = 0,
+  no_shadow = true,
+  no_blur = false,
+})
+```
+
+**Standard Hyprland (`hyprland.conf`, hyprlang — deprecated since Hyprland 0.55):**
+```ini
+windowrule = match:class ^(prism-term)$, border_size 0, no_shadow on, no_blur off
+```
+
+After editing, run `hyprctl reload` and then `hyprctl configerrors` to confirm the rules loaded cleanly.
 
 **Live accent color sync** via [Omarchy](https://omarchy.org): PRISM automatically reads `~/.local/state/omarchy/current/theme/colors.toml` and adapts glass rim glow, active tab accents, and HUD highlights whenever you switch themes — zero restarts needed.
 

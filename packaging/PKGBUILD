@@ -1,0 +1,47 @@
+# Maintainer: jarohull-ai <https://github.com/jarohull-ai>
+#
+# Build and install locally from this directory with:
+#   makepkg -si
+#
+# The checksum below is skipped so this PKGBUILD works straight from the repository.
+# Before publishing to the AUR, run 'updpkgsums' to pin the real sha256 checksum of
+# the tagged source tarball, then regenerate .SRCINFO with 'makepkg --printsrcinfo > .SRCINFO'.
+
+pkgname=prism-term
+pkgver=0.3.1
+pkgrel=1
+pkgdesc="Native 3D beveled-glass terminal emulator for Linux, Wayland, and Hyprland (Rust + Vulkan)"
+arch=('x86_64')
+url="https://github.com/jarohull-ai/prism-term"
+license=('MIT')
+depends=('gcc-libs' 'glibc' 'libxkbcommon' 'vulkan-icd-loader' 'wayland')
+makedepends=('cargo')
+optdepends=('wl-clipboard: Wayland clipboard integration (wl-copy and wl-paste)'
+            'xdg-utils: open URLs with Ctrl+Click (xdg-open)')
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "${pkgname}-${pkgver}"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "${pkgname}-${pkgver}"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+package() {
+  cd "${pkgname}-${pkgver}"
+  install -Dm755 target/release/prism-term "${pkgdir}/usr/bin/prism-term"
+  install -Dm644 assets/prism-term.svg \
+    "${pkgdir}/usr/share/icons/hicolor/scalable/apps/prism-term.svg"
+  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -dm755 "${pkgdir}/usr/share/applications"
+  sed 's|^Exec=.*|Exec=/usr/bin/prism-term|' assets/prism-term.desktop \
+    > "${pkgdir}/usr/share/applications/prism-term.desktop"
+  chmod 644 "${pkgdir}/usr/share/applications/prism-term.desktop"
+}

@@ -2,6 +2,17 @@
 
 All notable changes to PRISM Terminal are documented in this file.
 
+## [0.3.1] - 2026-12-05
+
+### Added
+- Automated Linux x86_64 release builds: pushing a `v*` tag runs `.github/workflows/release.yml`, which builds a stripped binary and attaches `prism-term-<tag>-linux-x86_64.tar.gz` and `SHA256SUMS.txt` to the GitHub Release
+- Arch Linux packaging in `packaging/PKGBUILD`, which builds from the tagged source tarball and installs the binary, desktop entry, icon, and license system-wide
+
+### Changed
+- `bin/install` now always runs `cargo build --release` before installing, so a `git pull` can never leave a stale binary behind (pass `--no-build` to skip the build explicitly)
+- README Hyprland section uses current window rule syntax and separates the Omarchy Lua config from standard Hyprland config
+- README Quick Start lists prebuilt binaries, Arch Linux packaging, and building from source, and adds a GPU & CI note
+
 ## [0.3.0] - 2026-12-04
 
 ### Added

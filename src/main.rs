@@ -11,11 +11,11 @@ use crate::app_actions::empty_snapshot;
 use log::{error, info, warn};
 use prism_term::panel_pass::{PANEL_TEX_HEIGHT, PANEL_TEX_WIDTH};
 use prism_term::{
-    compute_terminal_grid, default_themes_dir, detect_system_language, parse_cli_args,
-    resolve_theme, rgb_u8_to_f32, shell_quote_path, CliArgs, ContextMenuView, HudInfo, Lang,
-    LayoutEngine, OrbitInertia, PanelDrawItem, PanelHeaderInfo, PanelOverlay, PanelRenderCache,
-    PanelRenderer, PrismConfig, ScenePass, SearchBarView, SearchMatch, TerminalSnapshot,
-    TextSelection, ThemeProfile, TouchManager, ViewMode, Workspace,
+    compute_terminal_grid_with_line_height, default_themes_dir, detect_system_language,
+    parse_cli_args, resolve_theme, rgb_u8_to_f32, shell_quote_path, CliArgs, ContextMenuView,
+    HudInfo, Lang, LayoutEngine, OrbitInertia, PanelDrawItem, PanelHeaderInfo, PanelOverlay,
+    PanelRenderCache, PanelRenderer, PanelThemeStyle, PrismConfig, ScenePass, SearchBarView,
+    SearchMatch, TerminalSnapshot, TextSelection, ThemeProfile, TouchManager, ViewMode, Workspace,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -64,6 +64,11 @@ pub(crate) struct PrismTerminalApp {
     mods: winit::keyboard::ModifiersState,
     needs_redraw: bool,
     font_size: f32,
+    font_family: Option<String>,
+    line_height: f32,
+    window_opacity: f32,
+    reduced_motion: bool,
+    reduced_transparency: bool,
     show_help: bool,
     last_lmb_click: Option<(f32, f32, Instant)>,
     lmb_click_count: u8,
@@ -114,12 +119,31 @@ impl PrismTerminalApp {
             .unwrap_or("omarchy-ice");
         let active_theme = resolve_theme(requested_theme, default_themes_dir().as_deref());
         let accent_rgb = rgb_u8_to_f32(active_theme.ui.glass_accent);
+        let reduced_motion = cfg.reduced_motion || active_theme.glass.reduced_motion;
+        let mut layout_engine = LayoutEngine::new(0, view_mode);
+        layout_engine.set_reduced_motion(reduced_motion);
+        let reduced_transparency =
+            cfg.reduced_transparency || active_theme.glass.reduced_transparency;
+        let font_family = cfg.font_family.and_then(|f| {
+            let trimmed = f.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        });
+        let line_height = if cfg.line_height.is_finite() {
+            cfg.line_height.clamp(1.0, 2.2)
+        } else {
+            1.33
+        };
+        let window_opacity = if cfg.window_opacity.is_finite() {
+            cfg.window_opacity.clamp(0.35, 1.0)
+        } else {
+            active_theme.glass.window_opacity.clamp(0.35, 1.0)
+        };
 
         PrismTerminalApp {
             window: None,
             gpu: None,
             workspace,
-            layout_engine: LayoutEngine::new(0, view_mode),
+            layout_engine,
             cached_snapshots: Vec::new(),
             cached_panel_ids: Vec::new(),
             active_theme,
@@ -140,6 +164,11 @@ impl PrismTerminalApp {
             mods: winit::keyboard::ModifiersState::default(),
             needs_redraw: true,
             font_size,
+            font_family,
+            line_height,
+            window_opacity,
+            reduced_motion,
+            reduced_transparency,
             show_help: false,
             last_lmb_click: None,
             lmb_click_count: 0,
@@ -324,7 +353,21 @@ impl PrismTerminalApp {
                 (PANEL_TEX_WIDTH, PANEL_TEX_HEIGHT)
             };
 
-            let (cols, rows) = compute_terminal_grid(target_w, target_h, self.font_size);
+            let (cols, rows) = compute_terminal_grid_with_line_height(
+                target_w,
+                target_h,
+                self.font_size,
+                self.line_height,
+            );
+            let style = PanelThemeStyle::from_theme(
+                &self.active_theme,
+                self.workspace.glass_density,
+                self.font_family.as_deref(),
+                self.line_height,
+                self.window_opacity,
+                self.reduced_transparency,
+            );
+            let style_hash = style.compute_hash();
             let pty_resized = panel.sync_pty_grid(cols, rows);
 
             let session_ref = panel
@@ -393,7 +436,7 @@ impl PrismTerminalApp {
                     target_w,
                     target_h,
                     self.font_size,
-                    self.workspace.glass_density,
+                    style_hash,
                     is_active,
                     tab_header_hash,
                     overlay_hash,
@@ -423,8 +466,13 @@ impl PrismTerminalApp {
                             snap,
                             &header,
                             &overlay,
+                            &self.active_theme,
                             self.workspace.glass_density,
                             self.font_size,
+                            self.font_family.as_deref(),
+                            self.line_height,
+                            self.window_opacity,
+                            self.reduced_transparency,
                             is_active,
                         ) {
                             Ok(rendered) => {
@@ -511,6 +559,9 @@ impl PrismTerminalApp {
             &gpu.queue,
             &surface_view,
             &draw_items,
+            &self.active_theme,
+            self.window_opacity,
+            self.reduced_transparency,
             &hud,
             elapsed_secs,
             self.show_help,

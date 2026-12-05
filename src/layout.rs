@@ -176,6 +176,7 @@ pub struct LayoutEngine {
     target_opacities: Vec<f32>,
     active_panel: usize,
     animating: bool,
+    reduced_motion: bool,
 }
 
 impl LayoutEngine {
@@ -199,7 +200,18 @@ impl LayoutEngine {
             target_opacities: vec![1.0; panel_count],
             active_panel: 0,
             animating: false,
+            reduced_motion: false,
         }
+    }
+
+    /// Enable or disable reduced motion (snaps transforms immediately without animation frames).
+    pub fn set_reduced_motion(&mut self, enabled: bool) {
+        self.reduced_motion = enabled;
+    }
+
+    /// Returns whether reduced motion is enabled.
+    pub fn reduced_motion(&self) -> bool {
+        self.reduced_motion
     }
 
     /// Update viewport dimensions (used for Focus mode aspect-accurate full-viewport fill).
@@ -400,6 +412,28 @@ impl LayoutEngine {
 
     /// Step animation frame-rate-independently. Returns true if still animating.
     pub fn step(&mut self, dt: f32) -> bool {
+        if self.reduced_motion {
+            for (i, anim) in self.animation_states.iter_mut().enumerate() {
+                anim.current = anim.target;
+                anim.velocity = Vec3::ZERO;
+                anim.is_animating = false;
+                if i < self.transforms.len() {
+                    self.transforms[i].position = anim.target;
+                    if let Some(&target_rot) = self.target_rotations.get(i) {
+                        self.transforms[i].rotation_euler = target_rot;
+                    }
+                    if let Some(&target_scale) = self.target_scales.get(i) {
+                        self.transforms[i].scale = target_scale;
+                    }
+                    if let Some(&target_op) = self.target_opacities.get(i) {
+                        self.transforms[i].opacity = target_op;
+                    }
+                }
+            }
+            self.animating = false;
+            return false;
+        }
+
         const DAMPING: f32 = 8.5;
         let dt = dt.clamp(0.0001, 0.1);
         let blend = 1.0 - (-DAMPING * dt).exp();
@@ -770,5 +804,32 @@ mod tests {
         engine.update_targets(2, 0);
 
         assert_eq!(engine.view_mode, ViewMode::Orbit3D);
+    }
+
+    #[test]
+    fn test_reduced_motion_snaps_immediately() {
+        let mut engine = LayoutEngine::new(3, ViewMode::Orbit3D);
+        assert!(!engine.reduced_motion());
+        engine.set_reduced_motion(true);
+        assert!(engine.reduced_motion());
+
+        engine.update_targets(3, 1);
+        let still_animating = engine.step(0.016);
+        assert!(!still_animating, "reduced_motion step must return false");
+        assert!(
+            !engine.is_animating(),
+            "reduced_motion must clear animating flag"
+        );
+
+        for i in 0..3 {
+            assert!(
+                (engine.transforms[i].position - engine.animation_states[i].target).length() < 1e-6
+            );
+            assert!(
+                (engine.transforms[i].rotation_euler - engine.target_rotations[i]).length() < 1e-6
+            );
+            assert!((engine.transforms[i].scale - engine.target_scales[i]).length() < 1e-6);
+            assert!((engine.transforms[i].opacity - engine.target_opacities[i]).abs() < 1e-6);
+        }
     }
 }

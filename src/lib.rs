@@ -27,8 +27,9 @@ pub use i18n::{detect_language, detect_system_language, help_rows, tr, Lang, Tex
 pub use layout::{compute_focus_transform, LayoutEngine, PanelTransform, ViewMode};
 pub use mesh::{build_beveled_slab, Vertex};
 pub use panel_pass::{
-    compute_terminal_grid, default_cell_metrics, PanelHeaderInfo, PanelOverlay, PanelRenderCache,
-    PanelRenderer,
+    compute_terminal_grid, compute_terminal_grid_with_line_height, default_cell_metrics,
+    default_cell_metrics_with_line_height, PanelHeaderInfo, PanelOverlay, PanelRenderCache,
+    PanelRenderer, PanelThemeStyle,
 };
 pub use pty::{SearchMatch, TerminalCell, TerminalSession, TerminalSnapshot};
 pub use scene_pass::{

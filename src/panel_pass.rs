@@ -4,13 +4,19 @@
 
 pub use crate::panel_cache::*;
 
-use crate::panel_cache::{build_panel_quads, measure_monospace_advance, PanelHeaderLayout};
+use crate::panel_cache::{
+    build_panel_quads, clamp_line_height_factor, measure_monospace_advance, resolve_font_family,
+    rgb_u8_to_linear, PanelHeaderLayout,
+};
 use crate::pty::TerminalSnapshot;
 use crate::selection::CellMetrics;
+use crate::theme::ThemeProfile;
 use glyphon::{
     Attrs, Buffer as GlyphonBuffer, Color as GlyphonColor, Family, FontSystem, Metrics, Resolution,
     Shaping, SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Wrap,
 };
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use wgpu::util::DeviceExt;
 
 /// Shared Pass 1 renderer owning `glyphon 0.5` state and the `panel_2d.wgsl` colored-quad pipeline.
@@ -28,6 +34,7 @@ pub struct PanelRenderer {
     panel_sampler: wgpu::Sampler,
     cell_width: f32,
     measured_font_tenths: u32,
+    measured_font_family_hash: u64,
 }
 
 impl PanelRenderer {
@@ -43,7 +50,7 @@ impl PanelRenderer {
             None,
         );
 
-        let cell_width = measure_monospace_advance(&mut font_system, TERM_FONT_SIZE);
+        let cell_width = measure_monospace_advance(&mut font_system, TERM_FONT_SIZE, None, 1.33);
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("panel_2d_shader"),
@@ -175,7 +182,17 @@ impl PanelRenderer {
             panel_sampler,
             cell_width,
             measured_font_tenths: (TERM_FONT_SIZE * 10.0).round() as u32,
+            measured_font_family_hash: Self::font_family_hash(None),
         }
+    }
+
+    fn font_family_hash(font_family: Option<&str>) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        font_family
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .hash(&mut hasher);
+        hasher.finish()
     }
 
     /// Bind group layout for `@group(1)` in Pass 2 (`texture_2d<f32>` + `sampler`).
@@ -200,15 +217,30 @@ impl PanelRenderer {
 
     /// Shared `CellMetrics` (single source of truth for Pass 1 quads/text and `uv_to_cell`).
     pub fn cell_metrics(&mut self, font_size: f32) -> CellMetrics {
+        self.cell_metrics_for(font_size, None, 1.33)
+    }
+
+    /// Shared `CellMetrics` with custom `font_family` and `line_height_factor`.
+    pub fn cell_metrics_for(
+        &mut self,
+        font_size: f32,
+        font_family: Option<&str>,
+        line_height_factor: f32,
+    ) -> CellMetrics {
         let fs = font_size.clamp(8.0, 48.0);
+        let factor = clamp_line_height_factor(line_height_factor);
         let font_tenths = (fs * 10.0).round() as u32;
-        if font_tenths != self.measured_font_tenths {
-            self.cell_width = measure_monospace_advance(&mut self.font_system, fs);
+        let family_hash = Self::font_family_hash(font_family);
+        if font_tenths != self.measured_font_tenths || family_hash != self.measured_font_family_hash
+        {
+            self.cell_width =
+                measure_monospace_advance(&mut self.font_system, fs, font_family, factor);
             self.measured_font_tenths = font_tenths;
+            self.measured_font_family_hash = family_hash;
         }
         CellMetrics {
             cell_width: self.cell_width,
-            line_height: (fs * 1.33).round().max(8.0),
+            line_height: (fs * factor).round().max(fs).max(8.0),
             pad_x: TERM_PAD_X,
             pad_y: TERM_PAD_Y - TAB_BAR_HEIGHT,
             tab_bar_h: TAB_BAR_HEIGHT,
@@ -226,19 +258,25 @@ impl PanelRenderer {
         snapshot: &TerminalSnapshot,
         header: &PanelHeaderInfo<'_>,
         overlay: &PanelOverlay<'_>,
+        theme: &ThemeProfile,
         glass_density: f32,
         font_size: f32,
+        font_family: Option<&str>,
+        line_height_factor: f32,
+        window_opacity: f32,
+        reduced_transparency: bool,
         is_active: bool,
     ) -> Result<bool, String> {
         let font_size = font_size.clamp(8.0, 48.0);
-        if !cache.is_dirty(
-            snapshot,
-            header,
-            overlay,
+        let style = PanelThemeStyle::from_theme(
+            theme,
             glass_density,
-            font_size,
-            is_active,
-        ) {
+            font_family,
+            line_height_factor,
+            window_opacity,
+            reduced_transparency,
+        );
+        if !cache.is_dirty(snapshot, header, overlay, &style, font_size, is_active) {
             return Ok(false);
         }
 
@@ -254,13 +292,17 @@ impl PanelRenderer {
             bytemuck::cast_slice(&quad_uniform_data),
         );
 
-        let metrics = self.cell_metrics(font_size);
+        let metrics = self.cell_metrics_for(
+            font_size,
+            style.font_family.as_deref(),
+            style.line_height_factor,
+        );
         let line_height = metrics.line_height;
         let origin_x = metrics.pad_x;
         let origin_y = metrics.tab_bar_h + metrics.pad_y;
 
-        let a = glass_density.clamp(0.45, 0.98);
-        let accent = header.accent_rgb;
+        let final_alpha = style.effective_alpha();
+        let bg_lin = rgb_u8_to_linear(style.background);
         let layout = PanelHeaderLayout::compute(header, snapshot, tex_w);
 
         // 1. Build 2D quads: accent bar, tab bar, git badge, tab pills, activity dots,
@@ -272,7 +314,7 @@ impl PanelRenderer {
             &layout,
             &metrics,
             (tex_w, tex_h),
-            glass_density,
+            &style,
             is_active,
         );
 
@@ -293,10 +335,13 @@ impl PanelRenderer {
 
         // 2. Prepare glyphon 0.5 text buffers
         let accent_glyphon = GlyphonColor::rgb(
-            (accent[0].clamp(0.0, 1.0) * 255.0) as u8,
-            (accent[1].clamp(0.0, 1.0) * 255.0) as u8,
-            (accent[2].clamp(0.0, 1.0) * 255.0) as u8,
+            style.glass_accent.0,
+            style.glass_accent.1,
+            style.glass_accent.2,
         );
+        let fg_active =
+            GlyphonColor::rgb(style.foreground.0, style.foreground.1, style.foreground.2);
+        let fg_dimmed = lerp_glyphon_color(style.foreground, style.background, 0.35);
 
         // Folder label buffer
         let mut label_buf = GlyphonBuffer::new(&mut self.font_system, Metrics::new(14.0, 20.0));
@@ -306,9 +351,9 @@ impl PanelRenderer {
             &mut self.font_system,
             layout.label_text,
             Attrs::new().family(Family::Monospace).color(if is_active {
-                GlyphonColor::rgb(235, 246, 255)
+                fg_active
             } else {
-                GlyphonColor::rgb(175, 195, 212)
+                fg_dimmed
             }),
             Shaping::Advanced,
         );
@@ -348,11 +393,7 @@ impl PanelRenderer {
                 &formatted,
                 Attrs::new()
                     .family(Family::Monospace)
-                    .color(if is_tab_active {
-                        GlyphonColor::rgb(245, 251, 255)
-                    } else {
-                        GlyphonColor::rgb(155, 175, 195)
-                    }),
+                    .color(if is_tab_active { fg_active } else { fg_dimmed }),
                 Shaping::Advanced,
             );
             buf.shape_until_scroll(&mut self.font_system);
@@ -364,7 +405,7 @@ impl PanelRenderer {
         let mut term_spans: Vec<(String, (u8, u8, u8))> = Vec::with_capacity(max_rows * 4);
         for (row_idx, line) in snapshot.lines.iter().take(max_rows).enumerate() {
             if row_idx > 0 {
-                term_spans.push(("\n".to_string(), (229, 229, 229)));
+                term_spans.push(("\n".to_string(), style.foreground));
             }
 
             // Trim trailing spaces with default fg to keep shaping fast
@@ -397,6 +438,7 @@ impl PanelRenderer {
             }
         }
 
+        let term_family = resolve_font_family(style.font_family.as_deref());
         let mut term_buf =
             GlyphonBuffer::new(&mut self.font_system, Metrics::new(font_size, line_height));
         term_buf.set_wrap(&mut self.font_system, Wrap::None);
@@ -410,7 +452,7 @@ impl PanelRenderer {
                 (
                     text.as_str(),
                     Attrs::new()
-                        .family(Family::Monospace)
+                        .family(term_family)
                         .color(GlyphonColor::rgb(*r, *g, *b)),
                 )
             });
@@ -419,7 +461,7 @@ impl PanelRenderer {
             term_buf.set_text(
                 &mut self.font_system,
                 "",
-                Attrs::new().family(Family::Monospace),
+                Attrs::new().family(term_family),
                 Shaping::Advanced,
             );
         }
@@ -438,7 +480,7 @@ impl PanelRenderer {
                 right: tex_w as i32,
                 bottom: TAB_BAR_HEIGHT as i32,
             },
-            default_color: GlyphonColor::rgb(235, 246, 255),
+            default_color: fg_active,
         });
 
         if let Some(ref bbuf) = branch_buf {
@@ -469,7 +511,7 @@ impl PanelRenderer {
                     right: (rect.0 + rect.2 - 4.0) as i32,
                     bottom: (rect.1 + rect.3) as i32,
                 },
-                default_color: GlyphonColor::rgb(235, 245, 255),
+                default_color: fg_active,
             });
         }
 
@@ -484,7 +526,7 @@ impl PanelRenderer {
                 right: (w - 8.0) as i32,
                 bottom: (h - 6.0) as i32,
             },
-            default_color: GlyphonColor::rgb(229, 229, 229),
+            default_color: fg_active,
         });
 
         self.text_renderer
@@ -515,10 +557,10 @@ impl PanelRenderer {
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: (0.02 * a) as f64,
-                            g: (0.035 * a) as f64,
-                            b: (0.055 * a) as f64,
-                            a: a as f64,
+                            r: (bg_lin[0] * final_alpha) as f64,
+                            g: (bg_lin[1] * final_alpha) as f64,
+                            b: (bg_lin[2] * final_alpha) as f64,
+                            a: final_alpha as f64,
                         }),
                         store: wgpu::StoreOp::Store,
                     },
@@ -543,14 +585,16 @@ impl PanelRenderer {
         queue.submit(std::iter::once(encoder.finish()));
         self.text_atlas.trim();
 
-        cache.mark_clean(
-            snapshot,
-            header,
-            overlay,
-            glass_density,
-            font_size,
-            is_active,
-        );
+        cache.mark_clean(snapshot, header, overlay, &style, font_size, is_active);
         Ok(true)
     }
+}
+
+fn lerp_glyphon_color(fg: (u8, u8, u8), bg: (u8, u8, u8), t: f32) -> GlyphonColor {
+    let inv = 1.0 - t;
+    GlyphonColor::rgb(
+        (fg.0 as f32 * inv + bg.0 as f32 * t).round() as u8,
+        (fg.1 as f32 * inv + bg.1 as f32 * t).round() as u8,
+        (fg.2 as f32 * inv + bg.2 as f32 * t).round() as u8,
+    )
 }

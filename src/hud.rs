@@ -6,6 +6,7 @@
 use crate::i18n::{self, Lang, TextKey};
 use crate::layout::ViewMode;
 use crate::panel_pass::{push_quad, QuadVertex};
+use crate::theme::{rgb_u8_to_f32, ColorSchemeMode, ThemeProfile};
 use glyphon::{
     Attrs, Buffer as GlyphonBuffer, Color as GlyphonColor, Family, FontSystem, Metrics, Resolution,
     Shaping, SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Wrap,
@@ -318,6 +319,9 @@ pub(crate) fn prepare_hud_overlay(
     queue: &wgpu::Queue,
     gpu: HudOverlayGpu<'_>,
     viewport_size: (u32, u32),
+    theme: &ThemeProfile,
+    window_opacity: f32,
+    reduced_transparency: bool,
     hud: &HudInfo<'_>,
     show_help: bool,
     context_menu: Option<&ContextMenuView>,
@@ -331,6 +335,54 @@ pub(crate) fn prepare_hud_overlay(
     let accent = hud.accent_rgb;
     let lang = hud.lang;
 
+    let win_opacity = if window_opacity.is_finite() {
+        window_opacity.clamp(0.35, 1.0)
+    } else {
+        theme.glass.window_opacity.clamp(0.35, 1.0)
+    };
+    let surface_alpha = |base: f32| -> f32 {
+        let opaque_adj = if reduced_transparency {
+            base.max(0.95)
+        } else {
+            base
+        };
+        (opaque_adj * win_opacity).clamp(0.0, 1.0)
+    };
+    let line_alpha = |base: f32| -> f32 { (base * win_opacity).clamp(0.0, 1.0) };
+
+    let is_light = theme.mode == ColorSchemeMode::Light;
+    let bg_rgb = rgb_u8_to_f32(theme.ui.background);
+    let fg_u8 = theme.ui.foreground;
+    let bg_u8 = theme.ui.background;
+    let border_boost = theme.glass.border_brightness.clamp(0.0, 2.0);
+    let raw_active_border = rgb_u8_to_f32(theme.ui.active_panel_border);
+    let raw_inactive_border = rgb_u8_to_f32(theme.ui.inactive_panel_border);
+    let active_border = [
+        (raw_active_border[0] * border_boost).min(1.0),
+        (raw_active_border[1] * border_boost).min(1.0),
+        (raw_active_border[2] * border_boost).min(1.0),
+    ];
+    let inactive_border = [
+        (raw_inactive_border[0] * border_boost).min(1.0),
+        (raw_inactive_border[1] * border_boost).min(1.0),
+        (raw_inactive_border[2] * border_boost).min(1.0),
+    ];
+    let active_tab_rgb = rgb_u8_to_f32(theme.ui.active_tab);
+
+    let card_bg = if is_light {
+        [
+            (bg_rgb[0] * 0.95).clamp(0.0, 1.0),
+            (bg_rgb[1] * 0.95).clamp(0.0, 1.0),
+            (bg_rgb[2] * 0.97).clamp(0.0, 1.0),
+        ]
+    } else {
+        [
+            (bg_rgb[0] * 0.85 + 0.010).clamp(0.0, 1.0),
+            (bg_rgb[1] * 0.85 + 0.018).clamp(0.0, 1.0),
+            (bg_rgb[2] * 0.85 + 0.032).clamp(0.0, 1.0),
+        ]
+    };
+
     let mut hud_quads: Vec<QuadVertex> = Vec::with_capacity(320);
 
     // Optional centered frosted dark-glass Shortcuts Help Modal
@@ -339,35 +391,46 @@ pub(crate) fn prepare_hud_overlay(
     let modal_rect = if show_help {
         let (mx, my, mw, mh) = help_modal_rect(vw, vh, lang);
 
-        // Dimmed dark backdrop over the 3D scene above the bottom HUD bar
+        // Dimmed backdrop over the 3D scene above the bottom HUD bar
         push_quad(
             &mut hud_quads,
             0.0,
             0.0,
             vw_f,
             hud_y,
-            [0.006, 0.012, 0.022, 0.62],
+            if is_light {
+                [0.08, 0.11, 0.16, line_alpha(0.36)]
+            } else {
+                [0.006, 0.012, 0.022, line_alpha(0.62)]
+            },
         );
 
-        // Frosted dark-glass modal card body
-        push_quad(&mut hud_quads, mx, my, mw, mh, [0.016, 0.028, 0.048, 0.94]);
+        // Frosted glass modal card body
+        push_quad(
+            &mut hud_quads,
+            mx,
+            my,
+            mw,
+            mh,
+            [card_bg[0], card_bg[1], card_bg[2], surface_alpha(0.94)],
+        );
 
-        // Crisp 2px top Omarchy accent bar
+        // Crisp 2px top accent bar
         push_quad(
             &mut hud_quads,
             mx,
             my,
             mw,
             2.0,
-            [accent[0], accent[1], accent[2], 0.98],
+            [accent[0], accent[1], accent[2], line_alpha(0.98)],
         );
 
-        // Subtle 1px left, right, bottom glass border
+        // Subtle 1px left, right, bottom glass border tinted by active_panel_border
         let border_col = [
-            (accent[0] * 0.55 + 0.25).min(1.0),
-            (accent[1] * 0.55 + 0.25).min(1.0),
-            (accent[2] * 0.55 + 0.25).min(1.0),
-            0.34,
+            active_border[0],
+            active_border[1],
+            active_border[2],
+            line_alpha(if reduced_transparency { 0.72 } else { 0.42 }),
         ];
         push_quad(&mut hud_quads, mx, my + 2.0, 1.0, mh - 2.0, border_col);
         push_quad(
@@ -387,10 +450,25 @@ pub(crate) fn prepare_hud_overlay(
             my + 46.0,
             (mw - 32.0).max(20.0),
             1.0,
-            [accent[0], accent[1], accent[2], 0.35],
+            [accent[0], accent[1], accent[2], line_alpha(0.35)],
         );
 
         // Subtle alternating row stripes for scannable localized shortcut table
+        let stripe_col = if is_light {
+            [
+                (bg_rgb[0] * 0.88).clamp(0.0, 1.0),
+                (bg_rgb[1] * 0.88).clamp(0.0, 1.0),
+                (bg_rgb[2] * 0.90).clamp(0.0, 1.0),
+                line_alpha(0.42),
+            ]
+        } else {
+            [
+                (card_bg[0] + 0.028).min(1.0),
+                (card_bg[1] + 0.042).min(1.0),
+                (card_bg[2] + 0.068).min(1.0),
+                line_alpha(0.34),
+            ]
+        };
         for row_idx in (0..help_rows.len()).step_by(2) {
             let ry = my + 56.0 + (row_idx as f32) * help_row_h;
             if ry + help_row_h - 2.0 < my + mh - 8.0 {
@@ -400,7 +478,7 @@ pub(crate) fn prepare_hud_overlay(
                     ry,
                     (mw - 28.0).max(20.0),
                     help_row_h - 1.0,
-                    [0.04, 0.07, 0.11, 0.34],
+                    stripe_col,
                 );
             }
         }
@@ -417,20 +495,27 @@ pub(crate) fn prepare_hud_overlay(
         let sw = hud_w;
         let sh = SEARCH_BAR_HEIGHT;
 
-        push_quad(&mut hud_quads, sx, sy, sw, sh, [0.015, 0.026, 0.046, 0.92]);
+        push_quad(
+            &mut hud_quads,
+            sx,
+            sy,
+            sw,
+            sh,
+            [card_bg[0], card_bg[1], card_bg[2], surface_alpha(0.92)],
+        );
         push_quad(
             &mut hud_quads,
             sx,
             sy,
             sw,
             2.0,
-            [accent[0], accent[1], accent[2], 0.95],
+            [accent[0], accent[1], accent[2], line_alpha(0.95)],
         );
         let border_col = [
-            accent[0] * 0.6 + 0.2,
-            accent[1] * 0.6 + 0.2,
-            accent[2] * 0.6 + 0.2,
-            0.35,
+            active_border[0],
+            active_border[1],
+            active_border[2],
+            line_alpha(if reduced_transparency { 0.68 } else { 0.40 }),
         ];
         push_quad(&mut hud_quads, sx, sy + 2.0, 1.0, sh - 2.0, border_col);
         push_quad(
@@ -452,16 +537,21 @@ pub(crate) fn prepare_hud_overlay(
         hud_y,
         hud_w,
         HUD_BAR_HEIGHT,
-        [0.015, 0.025, 0.042, 0.80],
+        [card_bg[0], card_bg[1], card_bg[2], surface_alpha(0.80)],
     );
-    // Crisp 1.5px top accent hairline on HUD bar
+    // Crisp 1.5px top border hairline on HUD bar matching active theme
     push_quad(
         &mut hud_quads,
         HUD_SIDE_MARGIN,
         hud_y,
         hud_w,
         1.5,
-        [accent[0], accent[1], accent[2], 0.65],
+        [
+            active_border[0],
+            active_border[1],
+            active_border[2],
+            line_alpha(if reduced_transparency { 0.90 } else { 0.68 }),
+        ],
     );
 
     // 8 localized clickable glass pill buttons
@@ -477,22 +567,30 @@ pub(crate) fn prepare_hud_overlay(
         };
 
         if is_pill_active {
-            // Live Omarchy accent glass fill + bright 2px top border
-            push_quad(
-                &mut hud_quads,
-                btn.x,
-                btn.y,
-                btn.w,
-                btn.h,
-                [accent[0] * 0.36, accent[1] * 0.36, accent[2] * 0.36, 0.78],
-            );
+            // Active theme pill fill + bright 2px top border
+            let pill_fill = if is_light {
+                [
+                    active_tab_rgb[0],
+                    active_tab_rgb[1],
+                    active_tab_rgb[2],
+                    surface_alpha(0.28),
+                ]
+            } else {
+                [
+                    active_tab_rgb[0] * 0.36,
+                    active_tab_rgb[1] * 0.36,
+                    active_tab_rgb[2] * 0.36,
+                    surface_alpha(0.78),
+                ]
+            };
+            push_quad(&mut hud_quads, btn.x, btn.y, btn.w, btn.h, pill_fill);
             push_quad(
                 &mut hud_quads,
                 btn.x,
                 btn.y,
                 btn.w,
                 2.0,
-                [accent[0], accent[1], accent[2], 0.98],
+                [accent[0], accent[1], accent[2], line_alpha(0.98)],
             );
             push_quad(
                 &mut hud_quads,
@@ -500,25 +598,43 @@ pub(crate) fn prepare_hud_overlay(
                 btn.y + btn.h - 1.0,
                 btn.w,
                 1.0,
-                [accent[0] * 0.7, accent[1] * 0.7, accent[2] * 0.7, 0.45],
+                [
+                    active_border[0] * 0.75,
+                    active_border[1] * 0.75,
+                    active_border[2] * 0.75,
+                    line_alpha(0.50),
+                ],
             );
         } else {
-            // Translucent smoked glass pill + subtle top specular edge
-            push_quad(
-                &mut hud_quads,
-                btn.x,
-                btn.y,
-                btn.w,
-                btn.h,
-                [0.06, 0.09, 0.14, 0.58],
-            );
+            // Translucent smoked glass pill + subtle inactive border top edge
+            let inactive_fill = if is_light {
+                [
+                    (bg_rgb[0] * 0.88).clamp(0.0, 1.0),
+                    (bg_rgb[1] * 0.88).clamp(0.0, 1.0),
+                    (bg_rgb[2] * 0.90).clamp(0.0, 1.0),
+                    surface_alpha(0.72),
+                ]
+            } else {
+                [
+                    (card_bg[0] + 0.045).min(1.0),
+                    (card_bg[1] + 0.062).min(1.0),
+                    (card_bg[2] + 0.095).min(1.0),
+                    surface_alpha(0.58),
+                ]
+            };
+            push_quad(&mut hud_quads, btn.x, btn.y, btn.w, btn.h, inactive_fill);
             push_quad(
                 &mut hud_quads,
                 btn.x,
                 btn.y,
                 btn.w,
                 1.0,
-                [0.65, 0.80, 0.92, 0.22],
+                [
+                    inactive_border[0],
+                    inactive_border[1],
+                    inactive_border[2],
+                    line_alpha(if reduced_transparency { 0.65 } else { 0.36 }),
+                ],
             );
         }
     }
@@ -545,7 +661,12 @@ pub(crate) fn prepare_hud_overlay(
                 toast_y,
                 toast_w,
                 24.0,
-                [accent[0] * 0.34, accent[1] * 0.34, accent[2] * 0.34, 0.76],
+                [
+                    accent[0] * 0.34,
+                    accent[1] * 0.34,
+                    accent[2] * 0.34,
+                    surface_alpha(0.78),
+                ],
             );
             push_quad(
                 &mut hud_quads,
@@ -553,7 +674,7 @@ pub(crate) fn prepare_hud_overlay(
                 toast_y,
                 toast_w,
                 1.5,
-                [accent[0], accent[1], accent[2], 0.95],
+                [accent[0], accent[1], accent[2], line_alpha(0.95)],
             );
         }
     }
@@ -561,8 +682,15 @@ pub(crate) fn prepare_hud_overlay(
     // Optional Frosted Glass Context Menu (rendered on top of everything)
     let menu_rect = context_menu.map(|menu| {
         let (cx, cy, cw, ch) = context_menu_rect(menu.x, menu.y, vw, vh, lang);
-        // Dark frosted glass card
-        push_quad(&mut hud_quads, cx, cy, cw, ch, [0.014, 0.025, 0.044, 0.95]);
+        // Frosted glass card
+        push_quad(
+            &mut hud_quads,
+            cx,
+            cy,
+            cw,
+            ch,
+            [card_bg[0], card_bg[1], card_bg[2], surface_alpha(0.95)],
+        );
         // Crisp 2px accent top bar
         push_quad(
             &mut hud_quads,
@@ -570,14 +698,14 @@ pub(crate) fn prepare_hud_overlay(
             cy,
             cw,
             2.0,
-            [accent[0], accent[1], accent[2], 0.98],
+            [accent[0], accent[1], accent[2], line_alpha(0.98)],
         );
-        // 1px glass border
+        // 1px glass border matching active_panel_border
         let border_col = [
-            (accent[0] * 0.55 + 0.25).min(1.0),
-            (accent[1] * 0.55 + 0.25).min(1.0),
-            (accent[2] * 0.55 + 0.25).min(1.0),
-            0.38,
+            active_border[0],
+            active_border[1],
+            active_border[2],
+            line_alpha(if reduced_transparency { 0.72 } else { 0.42 }),
         ];
         push_quad(&mut hud_quads, cx, cy + 2.0, 1.0, ch - 2.0, border_col);
         push_quad(
@@ -600,7 +728,12 @@ pub(crate) fn prepare_hud_overlay(
                     ry + 1.0,
                     (cw - 8.0).max(20.0),
                     CONTEXT_MENU_ROW_HEIGHT - 2.0,
-                    [accent[0] * 0.36, accent[1] * 0.36, accent[2] * 0.36, 0.76],
+                    [
+                        accent[0] * 0.36,
+                        accent[1] * 0.36,
+                        accent[2] * 0.36,
+                        surface_alpha(0.76),
+                    ],
                 );
             }
         }
@@ -614,7 +747,12 @@ pub(crate) fn prepare_hud_overlay(
                 sy,
                 (cw - 20.0).max(16.0),
                 1.0,
-                [accent[0], accent[1], accent[2], 0.24],
+                [
+                    inactive_border[0],
+                    inactive_border[1],
+                    inactive_border[2],
+                    line_alpha(0.45),
+                ],
             );
         }
 
@@ -642,6 +780,17 @@ pub(crate) fn prepare_hud_overlay(
         (accent[1].clamp(0.0, 1.0) * 255.0) as u8,
         (accent[2].clamp(0.0, 1.0) * 255.0) as u8,
     );
+    let fg_primary = GlyphonColor::rgb(fg_u8.0, fg_u8.1, fg_u8.2);
+    let fg_muted = GlyphonColor::rgb(
+        (fg_u8.0 as f32 * 0.80 + bg_u8.0 as f32 * 0.20).round() as u8,
+        (fg_u8.1 as f32 * 0.80 + bg_u8.1 as f32 * 0.20).round() as u8,
+        (fg_u8.2 as f32 * 0.80 + bg_u8.2 as f32 * 0.20).round() as u8,
+    );
+    let fg_subtle = GlyphonColor::rgb(
+        (fg_u8.0 as f32 * 0.64 + bg_u8.0 as f32 * 0.36).round() as u8,
+        (fg_u8.1 as f32 * 0.64 + bg_u8.1 as f32 * 0.36).round() as u8,
+        (fg_u8.2 as f32 * 0.64 + bg_u8.2 as f32 * 0.36).round() as u8,
+    );
 
     let mut pill_buffers: Vec<(GlyphonBuffer, HudButton)> = Vec::with_capacity(hud_buttons.len());
     for btn in &hud_buttons {
@@ -661,11 +810,7 @@ pub(crate) fn prepare_hud_overlay(
             &btn.label,
             Attrs::new()
                 .family(Family::Monospace)
-                .color(if is_pill_active {
-                    GlyphonColor::rgb(248, 252, 255)
-                } else {
-                    GlyphonColor::rgb(196, 214, 230)
-                }),
+                .color(if is_pill_active { fg_primary } else { fg_muted }),
             Shaping::Advanced,
         );
         buf.shape_until_scroll(gpu.font_system);
@@ -678,11 +823,7 @@ pub(crate) fn prepare_hud_overlay(
                 .min(status_avail_w)
                 .max(60.0);
             let toast_x = status_right - toast_w + 10.0;
-            (
-                toast_msg.to_string(),
-                GlyphonColor::rgb(245, 252, 255),
-                toast_x,
-            )
+            (toast_msg.to_string(), fg_primary, toast_x)
         } else {
             let compact_dir = compact_path_label(hud.active_path);
             let branch_part = hud
@@ -701,7 +842,7 @@ pub(crate) fn prepare_hud_overlay(
             );
             let est_w = (text.chars().count() as f32) * 7.4;
             let aligned_x = (status_right - est_w).max(status_left);
-            (text, GlyphonColor::rgb(198, 218, 235), aligned_x)
+            (text, fg_muted, aligned_x)
         };
 
         let mut sbuf = GlyphonBuffer::new(gpu.font_system, Metrics::new(12.5, 17.0));
@@ -727,9 +868,7 @@ pub(crate) fn prepare_hud_overlay(
         title_buf.set_text(
             gpu.font_system,
             i18n::tr(lang, TextKey::HelpTitle),
-            Attrs::new()
-                .family(Family::Monospace)
-                .color(GlyphonColor::rgb(240, 249, 255)),
+            Attrs::new().family(Family::Monospace).color(fg_primary),
             Shaping::Advanced,
         );
         title_buf.shape_until_scroll(gpu.font_system);
@@ -740,9 +879,7 @@ pub(crate) fn prepare_hud_overlay(
         hint_buf.set_text(
             gpu.font_system,
             i18n::tr(lang, TextKey::HelpCloseHint),
-            Attrs::new()
-                .family(Family::Monospace)
-                .color(GlyphonColor::rgb(152, 182, 204)),
+            Attrs::new().family(Family::Monospace).color(fg_subtle),
             Shaping::Advanced,
         );
         hint_buf.shape_until_scroll(gpu.font_system);
@@ -757,12 +894,12 @@ pub(crate) fn prepare_hud_overlay(
         let mut rich_spans: Vec<(String, GlyphonColor)> = Vec::with_capacity(help_rows.len() * 3);
         for (idx, &(keys, desc)) in help_rows.iter().enumerate() {
             if idx > 0 {
-                rich_spans.push(("\n".to_string(), GlyphonColor::rgb(220, 236, 248)));
+                rich_spans.push(("\n".to_string(), fg_primary));
             }
             let pad_len = key_col_chars.saturating_sub(keys.chars().count());
             let padded_key = format!("{}{}", keys, " ".repeat(pad_len));
             rich_spans.push((padded_key, accent_glyphon));
-            rich_spans.push((desc.to_string(), GlyphonColor::rgb(225, 238, 250)));
+            rich_spans.push((desc.to_string(), fg_primary));
         }
 
         let mut body_buf = GlyphonBuffer::new(gpu.font_system, Metrics::new(12.5, help_row_h));
@@ -804,9 +941,7 @@ pub(crate) fn prepare_hud_overlay(
             left_buf.set_text(
                 gpu.font_system,
                 &left_str,
-                Attrs::new()
-                    .family(Family::Monospace)
-                    .color(GlyphonColor::rgb(240, 249, 255)),
+                Attrs::new().family(Family::Monospace).color(fg_primary),
                 Shaping::Advanced,
             );
             left_buf.shape_until_scroll(gpu.font_system);
@@ -821,9 +956,7 @@ pub(crate) fn prepare_hud_overlay(
                 hbuf.set_text(
                     gpu.font_system,
                     hints,
-                    Attrs::new()
-                        .family(Family::Monospace)
-                        .color(GlyphonColor::rgb(156, 184, 206)),
+                    Attrs::new().family(Family::Monospace).color(fg_subtle),
                     Shaping::Advanced,
                 );
                 hbuf.shape_until_scroll(gpu.font_system);
@@ -849,9 +982,9 @@ pub(crate) fn prepare_hud_overlay(
                 gpu.font_system,
                 i18n::tr(lang, key),
                 Attrs::new().family(Family::Monospace).color(if is_hovered {
-                    GlyphonColor::rgb(250, 253, 255)
+                    fg_primary
                 } else {
-                    GlyphonColor::rgb(212, 228, 242)
+                    fg_muted
                 }),
                 Shaping::Advanced,
             );
@@ -877,7 +1010,7 @@ pub(crate) fn prepare_hud_overlay(
                 right: (btn.x + btn.w - 2.0) as i32,
                 bottom: (btn.y + btn.h) as i32,
             },
-            default_color: GlyphonColor::rgb(222, 238, 250),
+            default_color: fg_primary,
         });
     }
 
@@ -893,7 +1026,7 @@ pub(crate) fn prepare_hud_overlay(
                 right: status_right as i32,
                 bottom: (hud_y + HUD_BAR_HEIGHT) as i32,
             },
-            default_color: GlyphonColor::rgb(198, 218, 235),
+            default_color: fg_muted,
         });
     }
 
@@ -909,7 +1042,7 @@ pub(crate) fn prepare_hud_overlay(
                 right: (sx + sw - 8.0) as i32,
                 bottom: (sy + sh) as i32,
             },
-            default_color: GlyphonColor::rgb(240, 249, 255),
+            default_color: fg_primary,
         });
         if let Some((ref hbuf, hx)) = hints_buf {
             text_areas.push(TextArea {
@@ -923,7 +1056,7 @@ pub(crate) fn prepare_hud_overlay(
                     right: (sx + sw - 10.0) as i32,
                     bottom: (sy + sh) as i32,
                 },
-                default_color: GlyphonColor::rgb(156, 184, 206),
+                default_color: fg_subtle,
             });
         }
     }
@@ -940,7 +1073,7 @@ pub(crate) fn prepare_hud_overlay(
                 right: (mx + mw - 12.0) as i32,
                 bottom: (my + 44.0) as i32,
             },
-            default_color: GlyphonColor::rgb(240, 249, 255),
+            default_color: fg_primary,
         });
         text_areas.push(TextArea {
             buffer: hint_buf,
@@ -953,7 +1086,7 @@ pub(crate) fn prepare_hud_overlay(
                 right: (mx + mw - 12.0) as i32,
                 bottom: (my + 48.0) as i32,
             },
-            default_color: GlyphonColor::rgb(152, 182, 204),
+            default_color: fg_subtle,
         });
         text_areas.push(TextArea {
             buffer: body_buf,
@@ -966,7 +1099,7 @@ pub(crate) fn prepare_hud_overlay(
                 right: (mx + mw - 14.0) as i32,
                 bottom: (my + mh - 10.0) as i32,
             },
-            default_color: GlyphonColor::rgb(225, 238, 250),
+            default_color: fg_primary,
         });
     }
 
@@ -984,7 +1117,7 @@ pub(crate) fn prepare_hud_overlay(
                     right: (cx + cw - 6.0) as i32,
                     bottom: (cy + ch - 2.0) as i32,
                 },
-                default_color: GlyphonColor::rgb(212, 228, 242),
+                default_color: fg_muted,
             });
         }
     }

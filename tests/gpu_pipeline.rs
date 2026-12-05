@@ -3,21 +3,23 @@
 //! renders Pass 2 (3D beveled glass slabs in Orbit3D + bottom HUD) into a 640x480 offscreen target,
 //! reads pixels back to CPU, and asserts non-zero rendered output with zero validation errors.
 
+use prism_term::panel_pass::{PANEL_TEX_HEIGHT, PANEL_TEX_WIDTH};
 use prism_term::{
-    accent_rgb_f32, compute_terminal_grid, context_menu_rect, pick_context_menu_item,
-    ContextMenuAction, ContextMenuView, GridPoint, HudAction, HudInfo, Lang, LayoutEngine,
-    PanelDrawItem, PanelHeaderInfo, PanelOverlay, PanelRenderer, ScenePass, SearchBarView,
-    TerminalCell, TerminalSnapshot, TextSelection, ViewMode,
+    accent_rgb_f32, compute_terminal_grid, compute_terminal_grid_with_line_height,
+    context_menu_rect, pick_context_menu_item, rgb_u8_to_f32, ContextMenuAction, ContextMenuView,
+    GridPoint, HudAction, HudInfo, Lang, LayoutEngine, PanelDrawItem, PanelHeaderInfo,
+    PanelOverlay, PanelRenderer, PanelThemeStyle, ScenePass, SearchBarView, TerminalCell,
+    TerminalSnapshot, TextSelection, ThemeProfile, ViewMode,
 };
 use std::path::PathBuf;
 
-fn readback_pixel_counts(
+fn readback_pixel_stats(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     target_tex: &wgpu::Texture,
     width: u32,
     height: u32,
-) -> (usize, usize) {
+) -> (usize, usize, u64) {
     let bytes_per_pixel = 4u32;
     let unpadded_bytes_per_row = width * bytes_per_pixel;
     let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
@@ -70,6 +72,7 @@ fn readback_pixel_counts(
     let mapped = slice.get_mapped_range();
     let mut non_zero_pixels = 0usize;
     let mut bright_pixels = 0usize;
+    let mut fnv_hash = 0xcbf29ce484222325_u64;
     for y in 0..height as usize {
         let row_start = y * padded_bytes_per_row as usize;
         let row = &mapped[row_start..row_start + (width * bytes_per_pixel) as usize];
@@ -80,11 +83,15 @@ fn readback_pixel_counts(
             if px[0] > 100 || px[1] > 100 || px[2] > 100 {
                 bright_pixels += 1;
             }
+            for &b in px {
+                fnv_hash ^= b as u64;
+                fnv_hash = fnv_hash.wrapping_mul(0x100000001b3);
+            }
         }
     }
     drop(mapped);
     staging_buffer.unmap();
-    (non_zero_pixels, bright_pixels)
+    (non_zero_pixels, bright_pixels, fnv_hash)
 }
 
 fn make_test_snapshot(label: &str, generation: u64) -> TerminalSnapshot {
@@ -204,9 +211,12 @@ fn test_gpu_2pass_offscreen_render() {
     ];
 
     let accent = accent_rgb_f32();
+    let theme = ThemeProfile::default();
     let tab_titles = vec!["shell".to_string(), "logs".to_string()];
     let labels = ["prism-term", "Work", "home"];
     let glass_density = 0.78_f32;
+    let style = PanelThemeStyle::from_theme(&theme, glass_density, None, 1.33, 0.95, false);
+    let style_hash = style.compute_hash();
 
     // Pass 1: render all 3 panels containing "PRISM_GPU_OK"
     let empty_overlay = PanelOverlay::default();
@@ -228,8 +238,13 @@ fn test_gpu_2pass_offscreen_render() {
                 &snapshot,
                 &header,
                 &empty_overlay,
+                &theme,
                 glass_density,
                 15.0,
+                None,
+                1.33,
+                0.95,
+                false,
                 idx == 0,
             )
             .expect("Pass 1 initial render should succeed");
@@ -244,7 +259,7 @@ fn test_gpu_2pass_offscreen_render() {
                 cw,
                 ch,
                 15.0,
-                glass_density,
+                style_hash,
                 idx == 0,
                 header.compute_hash(),
                 empty_overlay.compute_hash(),
@@ -262,8 +277,13 @@ fn test_gpu_2pass_offscreen_render() {
                 &snapshot,
                 &header,
                 &empty_overlay,
+                &theme,
                 glass_density,
                 15.0,
+                None,
+                1.33,
+                0.95,
+                false,
                 idx == 0,
             )
             .expect("Pass 1 clean check should succeed");
@@ -329,6 +349,9 @@ fn test_gpu_2pass_offscreen_render() {
             &queue,
             &target_view,
             &draw_items,
+            &theme,
+            0.95,
+            false,
             &hud,
             1.25,
             false,
@@ -337,8 +360,8 @@ fn test_gpu_2pass_offscreen_render() {
         )
         .expect("Pass 2 Orbit3D render_scene should succeed");
 
-    let (non_zero_pixels, bright_pixels) =
-        readback_pixel_counts(&device, &queue, &target_tex, WIDTH, HEIGHT);
+    let (non_zero_pixels, bright_pixels, ice_hash) =
+        readback_pixel_stats(&device, &queue, &target_tex, WIDTH, HEIGHT);
 
     eprintln!(
         "[test_gpu_2pass_offscreen_render] Orbit3D 640x480 PASS: non_zero_pixels={}/{} ({:.1}%), bright_glyph_bevel_pixels={}",
@@ -412,8 +435,13 @@ fn test_gpu_2pass_offscreen_render() {
             &focus_snapshot,
             &focus_header,
             &rich_overlay,
+            &theme,
             glass_density,
             FOCUS_FONT_SIZE,
+            None,
+            1.33,
+            0.95,
+            false,
             true,
         )
         .expect("Pass 1 Focus render with overlays+scrollbar at 1280x720 font=20px should succeed");
@@ -446,8 +474,13 @@ fn test_gpu_2pass_offscreen_render() {
             &inactive_snap,
             &inactive_header,
             &inactive_overlay,
+            &theme,
             glass_density,
             15.0,
+            None,
+            1.33,
+            0.95,
+            false,
             false,
         )
         .expect("Pass 1 inactive panel activity render should succeed"));
@@ -461,8 +494,13 @@ fn test_gpu_2pass_offscreen_render() {
             &focus_snapshot,
             &focus_header,
             &rich_overlay,
+            &theme,
             glass_density,
             21.5,
+            None,
+            1.33,
+            0.95,
+            false,
             true,
         )
         .expect("Pass 1 font change dirty re-render should succeed");
@@ -594,6 +632,9 @@ fn test_gpu_2pass_offscreen_render() {
             &queue,
             &focus_target_view,
             &focus_draw_items,
+            &theme,
+            0.95,
+            false,
             &focus_hud,
             2.5,
             true,
@@ -602,15 +643,8 @@ fn test_gpu_2pass_offscreen_render() {
         )
         .expect("Pass 2 Focus + i18n HUD + Help + Context Menu + Search Bar should succeed");
 
-    let (focus_non_zero, focus_bright) =
-        readback_pixel_counts(&device, &queue, &focus_target_tex, FOCUS_W, FOCUS_H);
-
-    let validation_err = pollster::block_on(device.pop_error_scope());
-    assert!(
-        validation_err.is_none(),
-        "WGPU validation error during 2-pass render: {:?}",
-        validation_err
-    );
+    let (focus_non_zero, focus_bright, _) =
+        readback_pixel_stats(&device, &queue, &focus_target_tex, FOCUS_W, FOCUS_H);
 
     eprintln!(
         "[test_gpu_2pass_offscreen_render] Focus+Help 1280x720 PASS: non_zero_pixels={}/{} ({:.1}%), bright_pixels={}",
@@ -629,5 +663,219 @@ fn test_gpu_2pass_offscreen_render() {
         focus_bright > 1_000,
         "Expected >1,000 bright glyph/HUD/Help modal pixels in Focus frame, got {}",
         focus_bright
+    );
+
+    // === Part 3: Multi-Theme Vulkan Render Verification (amber-hud + high-contrast) ===
+    caches[0].ensure_size(
+        &device,
+        panel_renderer.panel_bind_group_layout(),
+        panel_renderer.panel_sampler(),
+        PANEL_TEX_WIDTH,
+        PANEL_TEX_HEIGHT,
+    );
+    scene_pass.resize(&device, &queue, WIDTH, HEIGHT);
+    layout.set_viewport_size(WIDTH, HEIGHT);
+    layout.view_mode = ViewMode::Orbit3D;
+    layout.update_targets(3, 0);
+    for _ in 0..180 {
+        if !layout.step(0.016) {
+            break;
+        }
+    }
+    layout.apply_front_snap(0);
+
+    // 3A. Render `amber-hud` preset with line_height = 1.5 and font_family = Some("DejaVu Sans Mono")
+    let amber_theme = ThemeProfile::builtin("amber-hud").expect("amber-hud preset");
+    let amber_accent = rgb_u8_to_f32(amber_theme.ui.glass_accent);
+    let (amber_cols, amber_rows) =
+        compute_terminal_grid_with_line_height(PANEL_TEX_WIDTH, PANEL_TEX_HEIGHT, 15.0, 1.5);
+    assert!(amber_cols >= 80 && amber_rows >= 20);
+    let amber_metrics = panel_renderer.cell_metrics_for(15.0, Some("DejaVu Sans Mono"), 1.5);
+    assert!(amber_metrics.line_height >= 22.0);
+
+    for (idx, cache) in caches.iter_mut().enumerate() {
+        let snapshot = make_test_snapshot(labels[idx], (200 + idx) as u64);
+        let header = PanelHeaderInfo {
+            display_label: labels[idx],
+            git_branch: Some("main"),
+            tab_titles: &tab_titles,
+            active_tab: 0,
+            accent_rgb: amber_accent,
+        };
+        let rendered = panel_renderer
+            .render_if_dirty(
+                &device,
+                &queue,
+                cache,
+                &snapshot,
+                &header,
+                &empty_overlay,
+                &amber_theme,
+                amber_theme.glass.glass_density,
+                15.0,
+                Some("DejaVu Sans Mono"),
+                1.5,
+                amber_theme.glass.window_opacity,
+                amber_theme.glass.reduced_transparency,
+                idx == 0,
+            )
+            .expect("Pass 1 amber-hud render should succeed");
+        assert!(
+            rendered,
+            "Panel {} must re-render when switching to amber-hud + line_height=1.5",
+            idx
+        );
+    }
+
+    let amber_draw_items: Vec<PanelDrawItem<'_>> = caches
+        .iter()
+        .enumerate()
+        .map(|(idx, cache)| PanelDrawItem {
+            transform: layout.transforms[idx],
+            bind_group: &cache.bind_group,
+            is_active: idx == 0,
+        })
+        .collect();
+    let amber_hud = HudInfo {
+        view_mode: ViewMode::Orbit3D,
+        active_path: env!("CARGO_MANIFEST_DIR"),
+        git_branch: Some("main"),
+        glass_density: amber_theme.glass.glass_density,
+        font_size: 15.0,
+        accent_rgb: amber_accent,
+        toast: Some("Theme: Amber HUD"),
+        lang: Lang::En,
+    };
+    scene_pass
+        .render_scene(
+            &device,
+            &queue,
+            &target_view,
+            &amber_draw_items,
+            &amber_theme,
+            amber_theme.glass.window_opacity,
+            amber_theme.glass.reduced_transparency,
+            &amber_hud,
+            1.25,
+            false,
+            None,
+            None,
+        )
+        .expect("Pass 2 amber-hud Orbit3D render_scene should succeed");
+
+    let (amber_non_zero, amber_bright, amber_hash) =
+        readback_pixel_stats(&device, &queue, &target_tex, WIDTH, HEIGHT);
+    eprintln!(
+        "[test_gpu_2pass_offscreen_render] Amber HUD (lh=1.5, DejaVu Sans Mono) 640x480 PASS: non_zero={}/{}, bright={}, hash=0x{:016x}",
+        amber_non_zero,
+        WIDTH * HEIGHT,
+        amber_bright,
+        amber_hash
+    );
+    assert!(amber_non_zero > 10_000);
+    assert!(amber_bright > 200);
+    assert_ne!(
+        amber_hash, ice_hash,
+        "amber-hud frame must produce distinct pixels from omarchy-ice"
+    );
+
+    // 3B. Render `high-contrast` preset with reduced_transparency = true, window_opacity = 0.90
+    let hc_theme = ThemeProfile::builtin("high-contrast").expect("high-contrast preset");
+    let hc_accent = rgb_u8_to_f32(hc_theme.ui.glass_accent);
+    for (idx, cache) in caches.iter_mut().enumerate() {
+        let snapshot = make_test_snapshot(labels[idx], (300 + idx) as u64);
+        let header = PanelHeaderInfo {
+            display_label: labels[idx],
+            git_branch: Some("main"),
+            tab_titles: &tab_titles,
+            active_tab: 0,
+            accent_rgb: hc_accent,
+        };
+        let rendered = panel_renderer
+            .render_if_dirty(
+                &device,
+                &queue,
+                cache,
+                &snapshot,
+                &header,
+                &empty_overlay,
+                &hc_theme,
+                hc_theme.glass.glass_density,
+                15.0,
+                None,
+                1.33,
+                0.90,
+                true,
+                idx == 0,
+            )
+            .expect("Pass 1 high-contrast render should succeed");
+        assert!(
+            rendered,
+            "Panel {} must re-render when switching to high-contrast",
+            idx
+        );
+    }
+
+    let hc_draw_items: Vec<PanelDrawItem<'_>> = caches
+        .iter()
+        .enumerate()
+        .map(|(idx, cache)| PanelDrawItem {
+            transform: layout.transforms[idx],
+            bind_group: &cache.bind_group,
+            is_active: idx == 0,
+        })
+        .collect();
+    let hc_hud = HudInfo {
+        view_mode: ViewMode::Orbit3D,
+        active_path: env!("CARGO_MANIFEST_DIR"),
+        git_branch: Some("main"),
+        glass_density: hc_theme.glass.glass_density,
+        font_size: 15.0,
+        accent_rgb: hc_accent,
+        toast: Some("Theme: High Contrast"),
+        lang: Lang::En,
+    };
+    scene_pass
+        .render_scene(
+            &device,
+            &queue,
+            &target_view,
+            &hc_draw_items,
+            &hc_theme,
+            0.90,
+            true,
+            &hc_hud,
+            1.25,
+            false,
+            None,
+            None,
+        )
+        .expect("Pass 2 high-contrast Orbit3D render_scene should succeed");
+
+    let (hc_non_zero, hc_bright, hc_hash) =
+        readback_pixel_stats(&device, &queue, &target_tex, WIDTH, HEIGHT);
+    eprintln!(
+        "[test_gpu_2pass_offscreen_render] High Contrast (reduced_transparency=true, window_opacity=0.90) 640x480 PASS: non_zero={}/{}, bright={}, hash=0x{:016x}",
+        hc_non_zero,
+        WIDTH * HEIGHT,
+        hc_bright,
+        hc_hash
+    );
+    assert!(hc_non_zero > 10_000);
+    assert!(hc_bright > 200);
+    assert_ne!(
+        hc_hash, ice_hash,
+        "high-contrast frame must produce distinct pixels from omarchy-ice"
+    );
+    assert_ne!(
+        hc_hash, amber_hash,
+        "high-contrast frame must produce distinct pixels from amber-hud"
+    );
+
+    let validation_err = pollster::block_on(device.pop_error_scope());
+    assert!(
+        validation_err.is_none(),
+        "WGPU validation error during multi-theme 2-pass render: {:?}",
+        validation_err
     );
 }

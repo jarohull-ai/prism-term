@@ -5,11 +5,12 @@ use crate::input::{copy_text_to_clipboard, paste_text_from_clipboard};
 use crate::PrismTerminalApp;
 use log::{error, info, warn};
 use prism_term::{
-    accent_rgb_f32, extract_selected_text, rgb_u8_to_f32, tr, ContextMenuAction, HudAction,
-    LayoutEngine, PrismConfig, TerminalCell, TerminalSession, TerminalSnapshot, TextKey, ViewMode,
+    accent_rgb_f32, default_themes_dir, extract_selected_text, list_available_themes,
+    resolve_theme, rgb_u8_to_f32, tr, ContextMenuAction, HudAction, LayoutEngine, PrismConfig,
+    TerminalCell, TerminalSession, TerminalSnapshot, TextKey, ViewMode,
 };
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use winit::event_loop::ActiveEventLoop;
 
@@ -18,19 +19,33 @@ impl PrismTerminalApp {
         let Some(ref path) = self.config_path else {
             return;
         };
-        let existing = PrismConfig::load_from_path(path);
         let cfg = PrismConfig {
             active_theme: self.active_theme.name.clone(),
             language: Some(self.lang),
+            font_family: self.font_family.clone(),
             font_size: self.font_size,
+            line_height: self.line_height,
             glass_density: self.workspace.glass_density,
+            window_opacity: self.window_opacity,
             default_view: self.view_mode,
             startup_panels: self.startup_panels,
             auto_panel_on_project_change: self.workspace.auto_panel_on_project_change,
-            ..existing
+            reduced_motion: self.reduced_motion,
+            reduced_transparency: self.reduced_transparency,
         };
         if let Err(e) = PrismConfig::save_to_path(path, &cfg) {
             warn!("Failed to save config to {:?}: {}", path, e);
+        }
+    }
+
+    pub(crate) fn set_reduced_motion(&mut self, enabled: bool) {
+        self.reduced_motion = enabled;
+        self.layout_engine.set_reduced_motion(enabled);
+        if enabled {
+            // Suppress OrbitInertia coasting and snap the carousel to the nearest panel
+            // immediately, without waiting for the next frame's animation step.
+            self.orbit_inertia.stop();
+            self.snap_orbit_to_nearest_panel();
         }
     }
 
@@ -121,6 +136,7 @@ impl PrismTerminalApp {
         let _ = self.workspace.select_panel(0);
 
         self.layout_engine = LayoutEngine::new(self.workspace.panels.len(), self.view_mode);
+        self.layout_engine.set_reduced_motion(self.reduced_motion);
         if let Some(gpu) = self.gpu.as_ref() {
             self.layout_engine
                 .set_viewport_size(gpu.config.width, gpu.config.height);
@@ -265,9 +281,14 @@ impl PrismTerminalApp {
                 idx != active_panel_idx && panel.tabs.iter().any(|t| t.has_activity);
         }
 
-        // Step touch OrbitInertia coasting & snap to 0° when settled
+        // Step touch OrbitInertia coasting & snap to 0° when settled (suppressed when reduced_motion is enabled)
         let mut inertia_active = false;
-        if self.orbit_inertia.is_active() {
+        if self.reduced_motion {
+            if self.orbit_inertia.is_active() {
+                self.orbit_inertia.stop();
+                self.snap_orbit_to_nearest_panel();
+            }
+        } else if self.orbit_inertia.is_active() {
             let vel = self.orbit_inertia.step(dt);
             self.layout_engine.orbit_offset_rad += vel;
             if self.orbit_inertia.is_active() {
@@ -368,6 +389,45 @@ impl PrismTerminalApp {
             self.lang.badge()
         );
         self.show_toast(msg);
+    }
+
+    pub(crate) fn cycle_theme(&mut self) {
+        let themes_dir = default_themes_dir();
+        self.cycle_theme_in_dir(themes_dir.as_deref());
+    }
+
+    pub(crate) fn cycle_theme_in_dir(&mut self, themes_dir: Option<&Path>) {
+        let available = list_available_themes(themes_dir);
+        let next_slug = if available.is_empty() {
+            "omarchy-ice".to_string()
+        } else {
+            let next_idx = available
+                .iter()
+                .position(|slug| slug == &self.active_theme.name)
+                .map(|idx| (idx + 1) % available.len())
+                .unwrap_or(0);
+            available[next_idx].clone()
+        };
+
+        let next_theme = resolve_theme(&next_slug, themes_dir);
+        self.accent_rgb = if next_theme.name == "omarchy-ice" {
+            accent_rgb_f32()
+        } else {
+            rgb_u8_to_f32(next_theme.ui.glass_accent)
+        };
+        self.workspace
+            .set_glass_density(next_theme.glass.glass_density);
+        self.window_opacity = next_theme.glass.window_opacity.clamp(0.35, 1.0);
+        self.reduced_transparency = next_theme.glass.reduced_transparency;
+        if next_theme.glass.reduced_motion {
+            self.set_reduced_motion(true);
+        }
+        let toast_msg = format!("Theme: {}", next_theme.display_name);
+        self.active_theme = next_theme;
+        self.cached_snapshots.fill(None);
+        self.save_config();
+        self.show_toast(toast_msg);
+        info!("Cycled active theme to {}", self.active_theme.name);
     }
 
     pub(crate) fn adjust_glass_density(&mut self, delta: f32) {
@@ -762,5 +822,138 @@ mod tests {
         assert!(reloaded.reduced_transparency);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_cycle_theme_switches_presets_updates_glass_and_persists_config() {
+        let dir = std::env::temp_dir().join(format!(
+            "prism-term-cycle-theme-test-{}",
+            std::process::id()
+        ));
+        let themes_dir = dir.join("themes");
+        std::fs::create_dir_all(&themes_dir).unwrap();
+        let cfg_path = dir.join("config.toml");
+
+        std::fs::write(
+            themes_dir.join("solar-glass.toml"),
+            r##"
+name = "solar-glass"
+display_name = "Solar Glass"
+base = "amber-hud"
+[ui]
+glass_accent = "#ffaa00"
+[glass]
+glass_density = 0.84
+window_opacity = 0.89
+reduced_motion = true
+reduced_transparency = false
+"##,
+        )
+        .unwrap();
+
+        let mut app = PrismTerminalApp::from_cli_and_config(
+            prism_term::CliArgs::default(),
+            PrismConfig::default(),
+            Some(cfg_path.clone()),
+        );
+        assert_eq!(app.active_theme.name, "omarchy-ice");
+
+        // 1. omarchy-ice -> obsidian-smoke
+        app.cycle_theme_in_dir(Some(&themes_dir));
+        assert_eq!(app.active_theme.name, "obsidian-smoke");
+        assert!((app.workspace.glass_density - 0.86).abs() < 1e-5);
+        assert!((app.window_opacity - 0.96).abs() < 1e-5);
+        assert!(!app.reduced_transparency);
+        assert_eq!(
+            app.accent_rgb,
+            rgb_u8_to_f32(app.active_theme.ui.glass_accent)
+        );
+        assert_eq!(
+            app.current_toast(Instant::now()).as_deref(),
+            Some("Theme: Obsidian Smoke")
+        );
+
+        // 2. obsidian-smoke -> amber-hud
+        app.cycle_theme_in_dir(Some(&themes_dir));
+        assert_eq!(app.active_theme.name, "amber-hud");
+        assert!((app.workspace.glass_density - 0.80).abs() < 1e-5);
+        assert!((app.window_opacity - 0.95).abs() < 1e-5);
+        assert!(!app.reduced_transparency);
+        assert_eq!(
+            app.current_toast(Instant::now()).as_deref(),
+            Some("Theme: Amber HUD")
+        );
+
+        // 3. amber-hud -> high-contrast
+        app.cycle_theme_in_dir(Some(&themes_dir));
+        assert_eq!(app.active_theme.name, "high-contrast");
+        assert!((app.workspace.glass_density - 0.96).abs() < 1e-5);
+        assert!((app.window_opacity - 1.0).abs() < 1e-5);
+        assert!(app.reduced_transparency);
+        assert_eq!(
+            app.current_toast(Instant::now()).as_deref(),
+            Some("Theme: High Contrast")
+        );
+        let saved_hc = PrismConfig::load_from_path(&cfg_path);
+        assert_eq!(saved_hc.active_theme, "high-contrast");
+        assert!(saved_hc.reduced_transparency);
+        assert!((saved_hc.glass_density - 0.96).abs() < 1e-5);
+
+        // 4. high-contrast -> custom solar-glass
+        app.cycle_theme_in_dir(Some(&themes_dir));
+        assert_eq!(app.active_theme.name, "solar-glass");
+        assert!((app.workspace.glass_density - 0.84).abs() < 1e-5);
+        assert!((app.window_opacity - 0.89).abs() < 1e-5);
+        assert!(!app.reduced_transparency);
+        assert!(app.reduced_motion);
+        assert!(app.layout_engine.reduced_motion());
+        assert_eq!(
+            app.current_toast(Instant::now()).as_deref(),
+            Some("Theme: Solar Glass")
+        );
+
+        // 5. solar-glass -> wraps cleanly back to omarchy-ice
+        app.cycle_theme_in_dir(Some(&themes_dir));
+        assert_eq!(app.active_theme.name, "omarchy-ice");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_reduced_motion_syncs_layout_and_stops_orbit_inertia() {
+        let mut app = PrismTerminalApp::new();
+        assert!(!app.reduced_motion);
+        assert!(!app.layout_engine.reduced_motion());
+
+        app.orbit_inertia.kick(0.22);
+        assert!(app.orbit_inertia.is_active());
+        app.layout_engine.orbit_offset_rad = 0.35;
+
+        app.set_reduced_motion(true);
+        assert!(app.reduced_motion);
+        assert!(app.layout_engine.reduced_motion());
+        assert!(
+            !app.orbit_inertia.is_active(),
+            "Enabling reduced_motion must immediately stop OrbitInertia coasting"
+        );
+        assert!(
+            app.layout_engine.orbit_offset_rad.abs() < 1e-6,
+            "Enabling reduced_motion must snap the orbit layout immediately"
+        );
+
+        // The very next layout step must not animate: transforms equal their targets.
+        let still_animating = app.layout_engine.step(0.016);
+        assert!(
+            !still_animating,
+            "reduced_motion layout must not report animation frames"
+        );
+        for (i, transform) in app.layout_engine.transforms.iter().enumerate() {
+            let target = app.layout_engine.animation_states[i].target;
+            assert!(
+                (transform.position - target).length() < 1e-6,
+                "Panel {} must snap to its layout target immediately",
+                i
+            );
+        }
     }
 }

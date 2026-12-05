@@ -849,7 +849,11 @@ mod tests {
     #[test]
     fn test_terminal_snapshot() {
         let tmpdir = TempDir::new().unwrap();
-        let session = TerminalSession::spawn(tmpdir.path().to_path_buf(), 80, 24).unwrap();
+        // Use /bin/sh explicitly to avoid asynchronous user shell startup
+        // (.bashrc/starship prompts) racing with the snapshot assertions.
+        let session =
+            TerminalSession::spawn_with_shell("/bin/sh", tmpdir.path().to_path_buf(), 80, 24)
+                .unwrap();
 
         // Send some input to trigger generation increment
         let _ = session.write_bytes(b"echo test\n");
@@ -860,11 +864,10 @@ mod tests {
         let snap1 = session.snapshot();
         let snap2 = session.snapshot();
 
-        // Snapshots should have been created
-        assert_eq!(snap1.cursor, snap2.cursor);
-        // Generation is a u64 and always valid
-        let _gen1 = snap1.generation;
-        let _gen2 = snap2.generation;
+        // Cursor must stay within the 80x24 terminal bounds.
+        assert!(snap1.cursor.0 < 80 && snap1.cursor.1 < 24);
+        // Generation is monotonic: a later snapshot never reports an older state.
+        assert!(snap2.generation >= snap1.generation);
     }
 
     #[test]

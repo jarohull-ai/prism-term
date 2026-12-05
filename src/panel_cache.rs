@@ -3,6 +3,7 @@
 
 use crate::pty::TerminalSnapshot;
 use crate::selection::{CellMetrics, TextSelection};
+use crate::theme::{ColorSchemeMode, ThemeProfile};
 use bytemuck::{Pod, Zeroable};
 use glyphon::{Attrs, Buffer as GlyphonBuffer, Family, FontSystem, Metrics, Shaping, Wrap};
 use std::collections::hash_map::DefaultHasher;
@@ -124,25 +125,162 @@ impl PanelOverlay<'_> {
     }
 }
 
-/// Compute default `CellMetrics` from `font_size` using the shared panel padding & tab bar geometry.
-pub fn default_cell_metrics(font_size: f32) -> CellMetrics {
+/// Clamp line-height multiplier to supported range `[1.0, 2.2]`, falling back to `1.33` for non-finite values.
+pub(crate) fn clamp_line_height_factor(line_height_factor: f32) -> f32 {
+    if line_height_factor.is_finite() {
+        line_height_factor.clamp(1.0, 2.2)
+    } else {
+        1.33
+    }
+}
+
+/// Resolve optional user font family string into a `glyphon::Family`.
+pub(crate) fn resolve_font_family(font_family: Option<&str>) -> Family<'_> {
+    match font_family.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(name) => Family::Name(name),
+        None => Family::Monospace,
+    }
+}
+
+/// Compact resolved style for Pass 1 panel rendering & cache dirty-checking.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PanelThemeStyle {
+    pub mode: ColorSchemeMode,
+    pub foreground: (u8, u8, u8),
+    pub background: (u8, u8, u8),
+    pub cursor: (u8, u8, u8),
+    pub selection: (u8, u8, u8),
+    pub link: (u8, u8, u8),
+    pub active_tab: (u8, u8, u8),
+    pub active_panel_border: (u8, u8, u8),
+    pub inactive_panel_border: (u8, u8, u8),
+    pub glass_accent: (u8, u8, u8),
+    pub glass_density: f32,
+    pub window_opacity: f32,
+    pub reduced_transparency: bool,
+    pub font_family: Option<String>,
+    pub line_height_factor: f32,
+}
+
+impl PanelThemeStyle {
+    /// Build a `PanelThemeStyle` from a `ThemeProfile` and runtime font/opacity overrides.
+    pub fn from_theme(
+        theme: &ThemeProfile,
+        glass_density: f32,
+        font_family: Option<&str>,
+        line_height_factor: f32,
+        window_opacity: f32,
+        reduced_transparency: bool,
+    ) -> Self {
+        let clamped_density = if glass_density.is_finite() {
+            glass_density.clamp(0.45, 0.98)
+        } else {
+            theme.glass.glass_density.clamp(0.45, 0.98)
+        };
+        let clamped_opacity = if window_opacity.is_finite() {
+            window_opacity.clamp(0.35, 1.0)
+        } else {
+            theme.glass.window_opacity.clamp(0.35, 1.0)
+        };
+        let clean_family = font_family
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+
+        Self {
+            mode: theme.mode,
+            foreground: theme.ui.foreground,
+            background: theme.ui.background,
+            cursor: theme.ui.cursor,
+            selection: theme.ui.selection,
+            link: theme.ui.link,
+            active_tab: theme.ui.active_tab,
+            active_panel_border: theme.ui.active_panel_border,
+            inactive_panel_border: theme.ui.inactive_panel_border,
+            glass_accent: theme.ui.glass_accent,
+            glass_density: clamped_density,
+            window_opacity: clamped_opacity,
+            reduced_transparency,
+            font_family: clean_family,
+            line_height_factor: clamp_line_height_factor(line_height_factor),
+        }
+    }
+
+    /// Effective Pass 1 panel alpha combining `glass_density`, `reduced_transparency`, and `window_opacity`.
+    pub fn effective_alpha(&self) -> f32 {
+        let base_alpha = if self.reduced_transparency {
+            self.glass_density.max(0.95)
+        } else {
+            self.glass_density
+        };
+        (base_alpha * self.window_opacity).clamp(0.20, 1.0)
+    }
+
+    /// Hash all theme UI colors, font family, line height, opacity, and transparency flags.
+    pub fn compute_hash(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        match self.mode {
+            ColorSchemeMode::Dark => 0u8.hash(&mut hasher),
+            ColorSchemeMode::Light => 1u8.hash(&mut hasher),
+        }
+        self.foreground.hash(&mut hasher);
+        self.background.hash(&mut hasher);
+        self.cursor.hash(&mut hasher);
+        self.selection.hash(&mut hasher);
+        self.link.hash(&mut hasher);
+        self.active_tab.hash(&mut hasher);
+        self.active_panel_border.hash(&mut hasher);
+        self.inactive_panel_border.hash(&mut hasher);
+        self.glass_accent.hash(&mut hasher);
+        ((self.glass_density * 100.0).round() as u32).hash(&mut hasher);
+        self.window_opacity.to_bits().hash(&mut hasher);
+        self.reduced_transparency.hash(&mut hasher);
+        self.font_family.hash(&mut hasher);
+        self.line_height_factor.to_bits().hash(&mut hasher);
+        hasher.finish()
+    }
+}
+
+/// Compute default `CellMetrics` from `font_size` and `line_height_factor` using shared panel geometry.
+pub fn default_cell_metrics_with_line_height(
+    font_size: f32,
+    line_height_factor: f32,
+) -> CellMetrics {
     let fs = font_size.clamp(8.0, 48.0);
+    let factor = clamp_line_height_factor(line_height_factor);
     CellMetrics {
         cell_width: (fs * 0.60).max(4.0),
-        line_height: (fs * 1.33).round().max(8.0),
+        line_height: (fs * factor).round().max(fs).max(8.0),
         pad_x: TERM_PAD_X,
         pad_y: TERM_PAD_Y - TAB_BAR_HEIGHT,
         tab_bar_h: TAB_BAR_HEIGHT,
     }
 }
 
+/// Compute default `CellMetrics` from `font_size` using the shared panel padding & tab bar geometry.
+pub fn default_cell_metrics(font_size: f32) -> CellMetrics {
+    default_cell_metrics_with_line_height(font_size, 1.33)
+}
+
+/// Compute terminal grid `(cols, rows)` fitting inside a Pass 1 texture of `(tex_w, tex_h)`
+/// at the given `font_size` and `line_height_factor`.
+/// Always clamped to at least `20×6`.
+pub fn compute_terminal_grid_with_line_height(
+    tex_w: u32,
+    tex_h: u32,
+    font_size: f32,
+    line_height_factor: f32,
+) -> (u16, u16) {
+    let metrics = default_cell_metrics_with_line_height(font_size, line_height_factor);
+    let (cols, rows) = metrics.grid_size(tex_w, tex_h);
+    (cols.clamp(20, 500), rows.clamp(6, 200))
+}
+
 /// Compute terminal grid `(cols, rows)` fitting inside a Pass 1 texture of `(tex_w, tex_h)`
 /// at the given `font_size` using shared `CellMetrics`.
 /// Always clamped to at least `20×6`.
 pub fn compute_terminal_grid(tex_w: u32, tex_h: u32, font_size: f32) -> (u16, u16) {
-    let metrics = default_cell_metrics(font_size);
-    let (cols, rows) = metrics.grid_size(tex_w, tex_h);
-    (cols.clamp(20, 500), rows.clamp(6, 200))
+    compute_terminal_grid_with_line_height(tex_w, tex_h, font_size, 1.33)
 }
 
 /// Compute pixel rectangles `(x, y, w, h)` for each tab pill in a `tex_w × 42` top tab bar.
@@ -202,7 +340,7 @@ pub struct PanelRenderCache {
     pub last_header_hash: u64,
     pub last_tab_header_hash: u64,
     pub last_overlay_hash: u64,
-    pub last_glass_bits: u32,
+    pub last_style_hash: u64,
     pub last_font_size_tenths: u32,
     pub last_active: bool,
     pub has_rendered: bool,
@@ -260,7 +398,7 @@ impl PanelRenderCache {
             last_header_hash: 0,
             last_tab_header_hash: 0,
             last_overlay_hash: 0,
-            last_glass_bits: u32::MAX,
+            last_style_hash: 0,
             last_font_size_tenths: u32::MAX,
             last_active: false,
             has_rendered: false,
@@ -295,7 +433,7 @@ impl PanelRenderCache {
         tex_w: u32,
         tex_h: u32,
         font_size: f32,
-        glass_density: f32,
+        style_hash: u64,
         is_active: bool,
         tab_header_hash: u64,
         overlay_hash: u64,
@@ -303,26 +441,26 @@ impl PanelRenderCache {
         if !self.has_rendered {
             return true;
         }
-        let glass_bits = (glass_density * 100.0).round() as u32;
         let font_bits = (font_size * 10.0).round() as u32;
 
         gen != self.last_generation
             || display_offset != self.last_display_offset
             || (tex_w, tex_h) != self.last_tex_size
             || font_bits != self.last_font_size_tenths
-            || glass_bits != self.last_glass_bits
+            || style_hash != self.last_style_hash
             || is_active != self.last_active
             || tab_header_hash != self.last_tab_header_hash
             || overlay_hash != self.last_overlay_hash
     }
 
     /// Check if panel needs Pass 1 re-rendering.
+    #[allow(clippy::too_many_arguments)]
     pub fn is_dirty(
         &self,
         snapshot: &TerminalSnapshot,
         header: &PanelHeaderInfo<'_>,
         overlay: &PanelOverlay<'_>,
-        glass_density: f32,
+        style: &PanelThemeStyle,
         font_size: f32,
         is_active: bool,
     ) -> bool {
@@ -332,7 +470,7 @@ impl PanelRenderCache {
         let header_hash = Self::compute_header_hash(snapshot, header);
         let tab_header_hash = header.compute_hash();
         let overlay_hash = overlay.compute_hash();
-        let glass_bits = (glass_density * 100.0).round() as u32;
+        let style_hash = style.compute_hash();
         let font_bits = (font_size * 10.0).round() as u32;
 
         snapshot.generation != self.last_generation
@@ -341,7 +479,7 @@ impl PanelRenderCache {
             || header_hash != self.last_header_hash
             || tab_header_hash != self.last_tab_header_hash
             || overlay_hash != self.last_overlay_hash
-            || glass_bits != self.last_glass_bits
+            || style_hash != self.last_style_hash
             || font_bits != self.last_font_size_tenths
             || is_active != self.last_active
     }
@@ -352,7 +490,7 @@ impl PanelRenderCache {
         snapshot: &TerminalSnapshot,
         header: &PanelHeaderInfo<'_>,
         overlay: &PanelOverlay<'_>,
-        glass_density: f32,
+        style: &PanelThemeStyle,
         font_size: f32,
         is_active: bool,
     ) {
@@ -362,7 +500,7 @@ impl PanelRenderCache {
         self.last_header_hash = Self::compute_header_hash(snapshot, header);
         self.last_tab_header_hash = header.compute_hash();
         self.last_overlay_hash = overlay.compute_hash();
-        self.last_glass_bits = (glass_density * 100.0).round() as u32;
+        self.last_style_hash = style.compute_hash();
         self.last_font_size_tenths = (font_size * 10.0).round() as u32;
         self.last_active = is_active;
         self.has_rendered = true;
@@ -471,7 +609,7 @@ pub(crate) fn build_panel_quads(
     layout: &PanelHeaderLayout<'_>,
     metrics: &CellMetrics,
     tex_size: (u32, u32),
-    glass_density: f32,
+    style: &PanelThemeStyle,
     is_active: bool,
 ) -> Vec<QuadVertex> {
     let w = tex_size.0 as f32;
@@ -481,8 +619,14 @@ pub(crate) fn build_panel_quads(
     let origin_x = metrics.pad_x;
     let origin_y = metrics.tab_bar_h + metrics.pad_y;
 
-    let a = glass_density.clamp(0.45, 0.98);
-    let accent = header.accent_rgb;
+    let a = style.effective_alpha();
+    let bg_lin = rgb_u8_to_linear(style.background);
+    let accent = rgb_u8_to_linear(style.glass_accent);
+    let active_tab_lin = rgb_u8_to_linear(style.active_tab);
+    let cursor_lin = rgb_u8_to_linear(style.cursor);
+    let selection_lin = rgb_u8_to_linear(style.selection);
+    let link_lin = rgb_u8_to_linear(style.link);
+    let is_light = style.mode == ColorSchemeMode::Light;
 
     let mut quads: Vec<QuadVertex> = Vec::with_capacity(256);
 
@@ -497,15 +641,23 @@ pub(crate) fn build_panel_quads(
         [accent[0], accent[1], accent[2], accent_alpha],
     );
 
-    // Recessed top tab bar (y = 2..42)
-    push_quad(
-        &mut quads,
-        0.0,
-        2.0,
-        w,
-        metrics.tab_bar_h - 2.0,
-        [0.012, 0.022, 0.038, (a * 0.95).min(0.96)],
-    );
+    // Recessed top tab bar (y = 2..42) adapted to Dark/Light theme mode
+    let tab_bar_bg = if is_light {
+        [
+            (bg_lin[0] * 0.88).clamp(0.0, 1.0),
+            (bg_lin[1] * 0.88).clamp(0.0, 1.0),
+            (bg_lin[2] * 0.88).clamp(0.0, 1.0),
+            (a * 0.96).min(0.98),
+        ]
+    } else {
+        [
+            (bg_lin[0] * 0.65).clamp(0.0, 1.0),
+            (bg_lin[1] * 0.65).clamp(0.0, 1.0),
+            (bg_lin[2] * 0.65).clamp(0.0, 1.0),
+            (a * 0.95).min(0.98),
+        ]
+    };
+    push_quad(&mut quads, 0.0, 2.0, w, metrics.tab_bar_h - 2.0, tab_bar_bg);
 
     // Subtle separator line below tab bar
     push_quad(
@@ -525,17 +677,22 @@ pub(crate) fn build_panel_quads(
     // Git branch badge pill background
     if let Some(branch) = layout.effective_branch {
         let branch_w = (branch.chars().count().min(18) as f32) * 7.8 + 18.0;
+        let badge_color = if is_light {
+            [accent[0], accent[1], accent[2], 0.18]
+        } else {
+            [accent[0] * 0.32, accent[1] * 0.32, accent[2] * 0.32, 0.55]
+        };
         push_quad(
             &mut quads,
             layout.branch_x,
             10.0,
             branch_w,
             22.0,
-            [accent[0] * 0.32, accent[1] * 0.32, accent[2] * 0.32, 0.55],
+            badge_color,
         );
     }
 
-    // Glowing Omarchy accent dot on inactive panel header when unread activity is present
+    // Glowing accent dot on inactive panel header when unread activity is present
     if overlay.panel_has_activity && !is_active {
         push_quad(
             &mut quads,
@@ -559,14 +716,22 @@ pub(crate) fn build_panel_quads(
     for (idx, &(tx, ty, tw, th)) in layout.tab_rects.iter().enumerate() {
         let is_tab_active = idx == header.active_tab;
         if is_tab_active {
-            push_quad(
-                &mut quads,
-                tx,
-                ty,
-                tw,
-                th,
-                [accent[0] * 0.35, accent[1] * 0.35, accent[2] * 0.35, 0.65],
-            );
+            let active_pill_color = if is_light {
+                [
+                    active_tab_lin[0],
+                    active_tab_lin[1],
+                    active_tab_lin[2],
+                    0.24,
+                ]
+            } else {
+                [
+                    active_tab_lin[0] * 0.35,
+                    active_tab_lin[1] * 0.35,
+                    active_tab_lin[2] * 0.35,
+                    0.65,
+                ]
+            };
+            push_quad(&mut quads, tx, ty, tw, th, active_pill_color);
             // Crisp 2px highlight under active tab pill
             push_quad(
                 &mut quads,
@@ -575,14 +740,29 @@ pub(crate) fn build_panel_quads(
                 tw,
                 2.0,
                 [
-                    accent[0],
-                    accent[1],
-                    accent[2],
+                    active_tab_lin[0],
+                    active_tab_lin[1],
+                    active_tab_lin[2],
                     if is_active { 0.95 } else { 0.5 },
                 ],
             );
         } else {
-            push_quad(&mut quads, tx, ty, tw, th, [0.05, 0.08, 0.12, 0.45]);
+            let inactive_pill_color = if is_light {
+                [
+                    (bg_lin[0] * 0.78).clamp(0.0, 1.0),
+                    (bg_lin[1] * 0.78).clamp(0.0, 1.0),
+                    (bg_lin[2] * 0.78).clamp(0.0, 1.0),
+                    0.55,
+                ]
+            } else {
+                [
+                    (bg_lin[0] * 1.4 + 0.03).clamp(0.0, 1.0),
+                    (bg_lin[1] * 1.4 + 0.04).clamp(0.0, 1.0),
+                    (bg_lin[2] * 1.4 + 0.06).clamp(0.0, 1.0),
+                    0.45,
+                ]
+            };
+            push_quad(&mut quads, tx, ty, tw, th, inactive_pill_color);
             // Glowing accent dot on inactive tabs with unread output/bell
             if overlay.tab_activity.get(idx).copied().unwrap_or(false) && tw >= 22.0 {
                 let dot_x = tx + tw - 14.0;
@@ -643,7 +823,7 @@ pub(crate) fn build_panel_quads(
         }
     }
 
-    // Selection highlight quads (translucent Omarchy accent fill)
+    // Selection highlight quads (translucent theme selection fill)
     if let Some(sel) = overlay.selection {
         let (start, end) = sel.normalized();
         if max_rows > 0 && start.row < max_rows {
@@ -671,7 +851,7 @@ pub(crate) fn build_panel_quads(
                             y,
                             clipped_w,
                             line_height,
-                            [accent[0], accent[1], accent[2], 0.38],
+                            [selection_lin[0], selection_lin[1], selection_lin[2], 0.52],
                         );
                     }
                 }
@@ -707,7 +887,7 @@ pub(crate) fn build_panel_quads(
         }
     }
 
-    // 2px Omarchy accent underline under hovered URL (when Ctrl is held)
+    // 2px themed link underline under hovered URL (when Ctrl is held)
     if let Some((row_idx, start_col, end_col)) = overlay.hovered_url {
         if row_idx < max_rows && start_col <= end_col {
             let x = origin_x + (start_col as f32) * cell_width;
@@ -721,13 +901,13 @@ pub(crate) fn build_panel_quads(
                     y,
                     clipped_w,
                     2.0,
-                    [accent[0], accent[1], accent[2], 0.96],
+                    [link_lin[0], link_lin[1], link_lin[2], 0.96],
                 );
             }
         }
     }
 
-    // Bright block cursor at snapshot.cursor
+    // Block cursor at snapshot.cursor using theme.ui.cursor
     if snapshot.cursor_visible {
         let (cur_col, cur_row) = snapshot.cursor;
         if (cur_row as usize) < max_rows {
@@ -735,14 +915,14 @@ pub(crate) fn build_panel_quads(
             let cy = origin_y + (cur_row as f32) * line_height;
             if cx + cell_width <= w - 4.0 {
                 let cur_color = if is_active {
-                    [
-                        (accent[0] * 0.45 + 0.55).min(1.0),
-                        (accent[1] * 0.45 + 0.55).min(1.0),
-                        (accent[2] * 0.45 + 0.55).min(1.0),
-                        0.82,
-                    ]
+                    [cursor_lin[0], cursor_lin[1], cursor_lin[2], 0.85]
                 } else {
-                    [0.45, 0.55, 0.65, 0.35]
+                    [
+                        cursor_lin[0] * 0.6,
+                        cursor_lin[1] * 0.6,
+                        cursor_lin[2] * 0.6,
+                        0.35,
+                    ]
                 };
                 push_quad(&mut quads, cx, cy, cell_width, line_height, cur_color);
             }
@@ -755,14 +935,12 @@ pub(crate) fn build_panel_quads(
         let track_x = (w - track_w - 4.0).max(origin_x);
         let track_y = origin_y;
         let track_h = (h - origin_y - metrics.pad_y).max(20.0);
-        push_quad(
-            &mut quads,
-            track_x,
-            track_y,
-            track_w,
-            track_h,
-            [0.10, 0.16, 0.24, 0.32],
-        );
+        let track_color = if is_light {
+            [0.15, 0.18, 0.22, 0.22]
+        } else {
+            [0.10, 0.16, 0.24, 0.32]
+        };
+        push_quad(&mut quads, track_x, track_y, track_w, track_h, track_color);
 
         let visible_rows = max_rows.max(1) as f32;
         let total_rows = snapshot.history_size as f32 + visible_rows;
@@ -789,15 +967,23 @@ pub(crate) fn build_panel_quads(
     quads
 }
 
-/// Measure average horizontal advance of a monospace glyph at `font_size`.
-pub(crate) fn measure_monospace_advance(font_system: &mut FontSystem, font_size: f32) -> f32 {
-    let mut buf = GlyphonBuffer::new(font_system, Metrics::new(font_size, font_size * 1.33));
+/// Measure average horizontal advance of a monospace glyph at `font_size` and optional `font_family`.
+pub(crate) fn measure_monospace_advance(
+    font_system: &mut FontSystem,
+    font_size: f32,
+    font_family: Option<&str>,
+    line_height_factor: f32,
+) -> f32 {
+    let factor = clamp_line_height_factor(line_height_factor);
+    let line_height_px = (font_size * factor).round().max(font_size);
+    let family = resolve_font_family(font_family);
+    let mut buf = GlyphonBuffer::new(font_system, Metrics::new(font_size, line_height_px));
     buf.set_wrap(font_system, Wrap::None);
-    buf.set_size(font_system, 1000.0, (font_size * 2.0).max(40.0));
+    buf.set_size(font_system, 1000.0, (line_height_px * 2.0).max(40.0));
     buf.set_text(
         font_system,
         "MMMMMMMMMM",
-        Attrs::new().family(Family::Monospace),
+        Attrs::new().family(family),
         Shaping::Basic,
     );
     buf.shape_until_scroll(font_system);
@@ -810,6 +996,15 @@ pub(crate) fn measure_monospace_advance(font_system: &mut FontSystem, font_size:
         }
     }
     font_size * 0.6
+}
+
+/// Convert sRGB `(u8, u8, u8)` to linear `[f32; 3]` for `Rgba8UnormSrgb` render targets.
+pub(crate) fn rgb_u8_to_linear(rgb: (u8, u8, u8)) -> [f32; 3] {
+    [
+        srgb_u8_to_linear(rgb.0),
+        srgb_u8_to_linear(rgb.1),
+        srgb_u8_to_linear(rgb.2),
+    ]
 }
 
 /// Approximate sRGB 0..255 channel to linear 0.0..1.0 for wgpu sRGB render targets.
@@ -893,5 +1088,52 @@ mod tests {
 
         // Tiny texture clamps to minimum 20x6
         assert_eq!(compute_terminal_grid(64, 64, 24.0), (20, 6));
+    }
+
+    #[test]
+    fn test_line_height_changes_grid_rows() {
+        let (cols_tight, rows_tight) = compute_terminal_grid_with_line_height(1024, 640, 15.0, 1.0);
+        let (cols_default, rows_default) =
+            compute_terminal_grid_with_line_height(1024, 640, 15.0, 1.33);
+        let (cols_loose, rows_loose) = compute_terminal_grid_with_line_height(1024, 640, 15.0, 2.0);
+
+        assert_eq!(cols_tight, cols_default);
+        assert_eq!(cols_default, cols_loose);
+        assert!(rows_tight > rows_default);
+        assert!(rows_default > rows_loose);
+        assert_eq!(
+            compute_terminal_grid(1024, 640, 15.0),
+            (cols_default, rows_default)
+        );
+    }
+
+    #[test]
+    fn test_cache_dirty_on_theme_font_and_opacity_change() {
+        let base_theme = ThemeProfile::builtin("omarchy-ice").unwrap();
+        let amber_theme = ThemeProfile::builtin("amber-hud").unwrap();
+
+        let style_base = PanelThemeStyle::from_theme(&base_theme, 0.78, None, 1.33, 0.95, false);
+        let style_amber = PanelThemeStyle::from_theme(&amber_theme, 0.78, None, 1.33, 0.95, false);
+        let style_font = PanelThemeStyle::from_theme(
+            &base_theme,
+            0.78,
+            Some("JetBrainsMono Nerd Font"),
+            1.33,
+            0.95,
+            false,
+        );
+        let style_lh = PanelThemeStyle::from_theme(&base_theme, 0.78, None, 1.60, 0.95, false);
+        let style_opacity = PanelThemeStyle::from_theme(&base_theme, 0.78, None, 1.33, 0.72, false);
+        let style_rt = PanelThemeStyle::from_theme(&base_theme, 0.78, None, 1.33, 0.95, true);
+
+        let base_hash = style_base.compute_hash();
+        assert_ne!(base_hash, style_amber.compute_hash());
+        assert_ne!(base_hash, style_font.compute_hash());
+        assert_ne!(base_hash, style_lh.compute_hash());
+        assert_ne!(base_hash, style_opacity.compute_hash());
+        assert_ne!(base_hash, style_rt.compute_hash());
+
+        // Reduced transparency boosts alpha floor to 0.95 before window_opacity multiplier
+        assert!((style_rt.effective_alpha() - 0.95 * 0.95).abs() < 1e-4);
     }
 }

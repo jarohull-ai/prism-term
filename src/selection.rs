@@ -72,9 +72,23 @@ pub struct CellMetrics {
 
 impl CellMetrics {
     pub fn from_font(font_size: f32, measured_cell_width: f32) -> Self {
+        Self::from_font_with_line_height(font_size, 1.33, measured_cell_width)
+    }
+
+    pub fn from_font_with_line_height(
+        font_size: f32,
+        line_height_factor: f32,
+        measured_cell_width: f32,
+    ) -> Self {
+        let factor = if line_height_factor.is_finite() {
+            line_height_factor.clamp(1.0, 2.2)
+        } else {
+            1.33
+        };
+        let line_height = (font_size * factor).round().max(font_size);
         CellMetrics {
             cell_width: measured_cell_width,
-            line_height: font_size * 1.2,
+            line_height,
             pad_x: 8.0,
             pad_y: 8.0,
             tab_bar_h: 36.0,

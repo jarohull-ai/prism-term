@@ -6,7 +6,7 @@
 
 use prism_term::{
     accent_rgb_f32, HudInfo, Lang, LayoutEngine, PanelDrawItem, PanelHeaderInfo, PanelOverlay,
-    PanelRenderer, ScenePass, TerminalCell, TerminalSnapshot, ViewMode,
+    PanelRenderer, ScenePass, TerminalCell, TerminalSnapshot, ThemeProfile, ViewMode,
 };
 use std::path::PathBuf;
 
@@ -120,6 +120,7 @@ impl ScreenshotContext {
         ];
 
         // Pass 1: Render all panel textures
+        let theme = ThemeProfile::default();
         for (idx, (cache, snapshot)) in caches.iter_mut().zip(panels.iter()).enumerate() {
             let header = headers.get(idx).unwrap_or(&headers[0]);
             let _ = self.panel_renderer.render_if_dirty(
@@ -129,8 +130,13 @@ impl ScreenshotContext {
                 snapshot,
                 header,
                 &empty_overlay,
+                &theme,
                 glass_density,
                 FONT_SIZE,
+                None,
+                1.33,
+                0.95,
+                false,
                 idx == 0,
             );
         }
@@ -195,6 +201,9 @@ impl ScreenshotContext {
                 &self.queue,
                 &target_view,
                 &draw_items,
+                &theme,
+                theme.glass.window_opacity,
+                theme.glass.reduced_transparency,
                 &hud,
                 1.25,
                 false,
@@ -529,6 +538,7 @@ fn main() -> std::io::Result<()> {
         accent_rgb: accent,
     };
 
+    let theme = ThemeProfile::default();
     let empty_overlay = PanelOverlay::default();
     ctx.panel_renderer
         .render_if_dirty(
@@ -538,8 +548,13 @@ fn main() -> std::io::Result<()> {
             &snapshots[0],
             &header,
             &empty_overlay,
+            &theme,
             glass_density,
             FONT_SIZE,
+            None,
+            1.33,
+            0.95,
+            false,
             true,
         )
         .expect("Focus panel render failed");
@@ -593,6 +608,9 @@ fn main() -> std::io::Result<()> {
             &ctx.queue,
             &focus_target_view,
             &draw_items,
+            &theme,
+            theme.glass.window_opacity,
+            theme.glass.reduced_transparency,
             &hud,
             2.0,
             true,

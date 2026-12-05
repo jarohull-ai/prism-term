@@ -7,6 +7,7 @@ use crate::i18n::Lang;
 use crate::layout::{PanelTransform, ViewMode, FOCUS_CAMERA_Z, SCENE_VFOV_DEG};
 use crate::mesh::{build_beveled_slab, Vertex};
 use crate::panel_pass::QuadVertex;
+use crate::theme::{rgb_u8_to_f32, ColorSchemeMode, ThemeProfile};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use glyphon::{FontSystem, SwashCache, TextAtlas, TextRenderer};
@@ -21,7 +22,7 @@ pub const SLAB_HEIGHT: f32 = 1.0;
 pub const SLAB_DEPTH: f32 = 0.07;
 pub const SLAB_BEVEL: f32 = 0.035;
 
-/// Uniform buffer for beveled glass shader (16-byte aligned, 176 bytes).
+/// Uniform buffer for beveled glass shader (strictly `#[repr(C)]`, 16-byte aligned, 224 bytes).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct GlassUniforms {
@@ -30,10 +31,20 @@ pub struct GlassUniforms {
     pub camera_pos: [f32; 4],
     pub accent_color: [f32; 4],
     pub params: [f32; 4], // x=glass_density, y=opacity, z=is_active, w=time
+    pub border_color: [f32; 4],
+    pub glass_fx: [f32; 4], // [fresnel_strength, glow_intensity, reflection_strength, border_brightness]
+    pub surface_fx: [f32; 4], // [window_opacity, reduced_transparency, is_light_mode, 0.0]
 }
 
 impl GlassUniforms {
-    /// Create uniforms from glam matrices.
+    /// Verify `#[repr(C)]` 16-byte WGSL uniform alignment and exact 224-byte layout.
+    pub fn verify_alignment() {
+        assert_eq!(std::mem::size_of::<Self>(), 224);
+        assert_eq!(std::mem::size_of::<Self>() % 16, 0);
+        assert_eq!(std::mem::align_of::<Self>(), 4);
+    }
+
+    /// Create uniforms with default glass/surface parameters from glam matrices.
     #[allow(clippy::too_many_arguments)]
     pub fn from_matrices(
         mvp: Mat4,
@@ -55,6 +66,73 @@ impl GlassUniforms {
                 opacity,
                 if is_active { 1.0 } else { 0.0 },
                 time,
+            ],
+            border_color: accent_color.extend(1.0).to_array(),
+            glass_fx: [1.0, 1.0, 1.0, 1.0],
+            surface_fx: [0.95, 0.0, 0.0, 0.0],
+        }
+    }
+
+    /// Create full Stage 2 uniforms from `ThemeProfile` and live runtime overrides.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_theme(
+        mvp: Mat4,
+        model: Mat4,
+        camera_pos: Vec3,
+        accent_color: Vec3,
+        theme: &ThemeProfile,
+        glass_density: f32,
+        opacity: f32,
+        window_opacity: f32,
+        reduced_transparency: bool,
+        is_active: bool,
+        time: f32,
+    ) -> Self {
+        let border_u8 = if is_active {
+            theme.ui.active_panel_border
+        } else {
+            theme.ui.inactive_panel_border
+        };
+        let border_rgb = Vec3::from_slice(&rgb_u8_to_f32(border_u8));
+        let glass = theme.glass.clamped();
+        let clamped_win_opacity = if window_opacity.is_finite() {
+            window_opacity.clamp(0.35, 1.0)
+        } else {
+            glass.window_opacity
+        };
+        let clamped_density = if glass_density.is_finite() {
+            glass_density.clamp(0.45, 0.98)
+        } else {
+            glass.glass_density
+        };
+
+        GlassUniforms {
+            mvp: mvp.to_cols_array(),
+            model: model.to_cols_array(),
+            camera_pos: camera_pos.extend(1.0).to_array(),
+            accent_color: accent_color.extend(1.0).to_array(),
+            params: [
+                clamped_density,
+                opacity,
+                if is_active { 1.0 } else { 0.0 },
+                time,
+            ],
+            border_color: border_rgb.extend(1.0).to_array(),
+            glass_fx: [
+                glass.fresnel_strength,
+                glass.glow_intensity,
+                glass.reflection_strength,
+                glass.border_brightness,
+            ],
+            surface_fx: [
+                clamped_win_opacity,
+                if reduced_transparency { 1.0 } else { 0.0 },
+                if theme.mode == ColorSchemeMode::Light {
+                    1.0
+                } else {
+                    0.0
+                },
+                0.0,
             ],
         }
     }
@@ -107,6 +185,7 @@ impl ScenePass {
     ) -> Result<Self, String> {
         let width = width.max(1);
         let height = height.max(1);
+        GlassUniforms::verify_alignment();
 
         // 1. Build and upload procedural beveled glass slab mesh
         let (vertices, indices) =
@@ -326,6 +405,7 @@ impl ScenePass {
     pub fn resize(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32) {
         let width = width.max(1);
         let height = height.max(1);
+        GlassUniforms::verify_alignment();
         if self.viewport_size == (width, height) {
             return;
         }
@@ -418,6 +498,9 @@ impl ScenePass {
         queue: &wgpu::Queue,
         target_view: &wgpu::TextureView,
         panels: &[PanelDrawItem<'_>],
+        theme: &ThemeProfile,
+        window_opacity: f32,
+        reduced_transparency: bool,
         hud: &HudInfo<'_>,
         time: f32,
         show_help: bool,
@@ -456,13 +539,16 @@ impl ScenePass {
             let item = &panels[panel_idx];
             let model = panel_model_matrix(&item.transform);
             let mvp = vp_matrix * model;
-            let uniforms = GlassUniforms::from_matrices(
+            let uniforms = GlassUniforms::from_theme(
                 mvp,
                 model,
                 camera_pos,
                 accent_vec,
+                theme,
                 hud.glass_density,
                 item.transform.opacity,
+                window_opacity,
+                reduced_transparency,
                 item.is_active,
                 time,
             );
@@ -487,6 +573,9 @@ impl ScenePass {
                 text_renderer: &mut self.hud_text_renderer,
             },
             self.viewport_size,
+            theme,
+            window_opacity,
+            reduced_transparency,
             hud,
             show_help,
             context_menu,
@@ -652,8 +741,75 @@ mod tests {
 
     #[test]
     fn test_glass_uniforms_alignment() {
-        assert_eq!(std::mem::size_of::<GlassUniforms>(), 176);
+        GlassUniforms::verify_alignment();
+        assert_eq!(std::mem::size_of::<GlassUniforms>(), 224);
         assert_eq!(std::mem::size_of::<GlassUniforms>() % 16, 0);
+        assert_eq!(std::mem::offset_of!(GlassUniforms, mvp), 0);
+        assert_eq!(std::mem::offset_of!(GlassUniforms, model), 64);
+        assert_eq!(std::mem::offset_of!(GlassUniforms, camera_pos), 128);
+        assert_eq!(std::mem::offset_of!(GlassUniforms, accent_color), 144);
+        assert_eq!(std::mem::offset_of!(GlassUniforms, params), 160);
+        assert_eq!(std::mem::offset_of!(GlassUniforms, border_color), 176);
+        assert_eq!(std::mem::offset_of!(GlassUniforms, glass_fx), 192);
+        assert_eq!(std::mem::offset_of!(GlassUniforms, surface_fx), 208);
+    }
+
+    #[test]
+    fn test_glass_uniforms_from_theme_active_and_inactive() {
+        let amber = ThemeProfile::builtin("amber-hud").unwrap();
+        let accent = Vec3::from_slice(&rgb_u8_to_f32(amber.ui.glass_accent));
+        let active_u = GlassUniforms::from_theme(
+            Mat4::IDENTITY,
+            Mat4::IDENTITY,
+            Vec3::new(0.0, 0.2, 4.15),
+            accent,
+            &amber,
+            amber.glass.glass_density,
+            1.0,
+            0.88,
+            true,
+            true,
+            1.5,
+        );
+        let expected_active_border = rgb_u8_to_f32(amber.ui.active_panel_border);
+        assert_eq!(
+            &active_u.border_color[..3],
+            &expected_active_border[..],
+            "Active panel should use active_panel_border"
+        );
+        assert_eq!(
+            active_u.glass_fx,
+            [
+                amber.glass.fresnel_strength,
+                amber.glass.glow_intensity,
+                amber.glass.reflection_strength,
+                amber.glass.border_brightness,
+            ]
+        );
+        assert_eq!(active_u.surface_fx, [0.88, 1.0, 0.0, 0.0]);
+
+        let mut light_theme = ThemeProfile::builtin("high-contrast").unwrap();
+        light_theme.mode = ColorSchemeMode::Light;
+        let inactive_u = GlassUniforms::from_theme(
+            Mat4::IDENTITY,
+            Mat4::IDENTITY,
+            Vec3::new(0.0, 0.2, 4.15),
+            accent,
+            &light_theme,
+            0.96,
+            0.65,
+            0.10, // should clamp to 0.35
+            false,
+            false,
+            2.0,
+        );
+        let expected_inactive_border = rgb_u8_to_f32(light_theme.ui.inactive_panel_border);
+        assert_eq!(
+            &inactive_u.border_color[..3],
+            &expected_inactive_border[..],
+            "Inactive panel should use inactive_panel_border"
+        );
+        assert_eq!(inactive_u.surface_fx, [0.35, 0.0, 1.0, 0.0]);
     }
 
     #[test]

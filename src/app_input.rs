@@ -169,6 +169,10 @@ impl PrismTerminalApp {
                 self.cycle_language();
                 return;
             }
+            PhysicalKey::Code(KeyCode::KeyP) if ctrl && shift => {
+                self.cycle_theme();
+                return;
+            }
             PhysicalKey::Code(KeyCode::Tab) if ctrl => {
                 self.cycle_active_tab(shift);
                 return;
@@ -257,7 +261,11 @@ impl PrismTerminalApp {
                 .get(&panel_id)
                 .map(|c| c.size())
                 .unwrap_or((PANEL_TEX_WIDTH, PANEL_TEX_HEIGHT));
-            let metrics = gpu.panel_renderer.cell_metrics(self.font_size);
+            let metrics = gpu.panel_renderer.cell_metrics_for(
+                self.font_size,
+                self.font_family.as_deref(),
+                self.line_height,
+            );
             (tw, th, metrics)
         };
 
@@ -758,11 +766,16 @@ impl PrismTerminalApp {
                     self.flip_swipe_accum = 0.0;
                     match self.view_mode {
                         ViewMode::Orbit3D => {
-                            let initial_vel = (velocity_x * 0.00035).clamp(-0.28, 0.28);
-                            if initial_vel.abs() > 0.015 {
-                                self.orbit_inertia.kick(initial_vel);
-                            } else {
+                            if self.reduced_motion {
+                                self.orbit_inertia.stop();
                                 self.snap_orbit_to_nearest_panel();
+                            } else {
+                                let initial_vel = (velocity_x * 0.00035).clamp(-0.28, 0.28);
+                                if initial_vel.abs() > 0.015 {
+                                    self.orbit_inertia.kick(initial_vel);
+                                } else {
+                                    self.snap_orbit_to_nearest_panel();
+                                }
                             }
                             self.needs_redraw = true;
                         }

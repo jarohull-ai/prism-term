@@ -147,7 +147,11 @@ impl PrismTerminalApp {
             PhysicalKey::Code(KeyCode::PageUp) if shift => {
                 let page_rows = self.active_panel_rows().max(6) as i32;
                 if let Some(session) = self.active_session() {
-                    session.scroll_display(page_rows);
+                    if session.in_alt_screen() {
+                        let _ = session.write_bytes(b"\x1b[5;2~");
+                    } else {
+                        session.scroll_display(page_rows);
+                    }
                     self.needs_redraw = true;
                 }
                 return;
@@ -155,7 +159,11 @@ impl PrismTerminalApp {
             PhysicalKey::Code(KeyCode::PageDown) if shift => {
                 let page_rows = self.active_panel_rows().max(6) as i32;
                 if let Some(session) = self.active_session() {
-                    session.scroll_display(-page_rows);
+                    if session.in_alt_screen() {
+                        let _ = session.write_bytes(b"\x1b[6;2~");
+                    } else {
+                        session.scroll_display(-page_rows);
+                    }
                     self.needs_redraw = true;
                 }
                 return;
@@ -757,11 +765,8 @@ impl PrismTerminalApp {
         }
 
         let pos = self.cursor_pos;
-        let on_active_panel = self.gpu.as_ref().is_some_and(|gpu| {
-            gpu.scene_pass
-                .pick_panel_uv(pos.0, pos.1, &self.layout_engine.transforms, self.view_mode)
-                .is_some_and(|(idx, _, _)| idx == self.workspace.active_panel)
-        });
+        let picked = self.pick_panel_uv_at(pos);
+        let on_active_panel = picked.is_some_and(|(idx, _, _)| idx == self.workspace.active_panel);
 
         let should_cycle =
             self.mods.alt_key() || (!on_active_panel && self.view_mode != ViewMode::Focus);
@@ -777,15 +782,24 @@ impl PrismTerminalApp {
             return;
         }
 
+        let cell = if on_active_panel {
+            picked
+                .and_then(|(_, u, v)| self.active_panel_cell_at_uv(u, v))
+                .map(|pt| (pt.col as u16, pt.row as u16))
+        } else {
+            None
+        };
+        let shift = self.mods.shift_key();
+        let alt = self.mods.alt_key();
+        let ctrl = self.mods.control_key();
         if let Some(session) = self.active_session() {
-            if !session.mouse_tracking_enabled() {
-                let mut lines = (dy * 3.0).round() as i32;
-                if lines == 0 {
-                    lines = if dy > 0.0 { 1 } else { -1 };
-                }
-                session.scroll_display(lines);
-                self.needs_redraw = true;
+            let wheel_steps = dy.abs().round().clamp(1.0, 5.0) as usize;
+            let mut lines = (dy * 3.0).round() as i32;
+            if lines == 0 {
+                lines = if dy > 0.0 { 1 } else { -1 };
             }
+            session.handle_scroll(lines, wheel_steps, cell, shift, alt, ctrl);
+            self.needs_redraw = true;
         }
     }
 
@@ -884,10 +898,15 @@ impl PrismTerminalApp {
                 }
                 TouchGesture::VerticalSwipeScroll { delta_lines } => {
                     if let Some(session) = self.active_session() {
-                        if !session.mouse_tracking_enabled() {
-                            session.scroll_display(delta_lines);
-                            self.needs_redraw = true;
-                        }
+                        session.handle_scroll(
+                            delta_lines,
+                            delta_lines.unsigned_abs().clamp(1, 5) as usize,
+                            None,
+                            false,
+                            false,
+                            false,
+                        );
+                        self.needs_redraw = true;
                     }
                 }
                 TouchGesture::PinchOut => {

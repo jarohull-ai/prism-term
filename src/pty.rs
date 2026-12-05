@@ -283,10 +283,67 @@ impl TerminalSession {
             return;
         }
         let mut term = self.term.lock();
+        self.scroll_display_locked(&mut term, delta);
+    }
+
+    fn scroll_display_locked(&self, term: &mut Term<PrismEventListener>, delta: i32) {
         let before = term.grid().display_offset();
         term.scroll_display(Scroll::Delta(delta));
         if term.grid().display_offset() != before {
             self.generation.fetch_add(1, Ordering::Release);
+        }
+    }
+
+    /// Check if alternate screen buffer is active (`?1049h` / `?47h`).
+    pub fn in_alt_screen(&self) -> bool {
+        self.term.lock().mode().contains(TermMode::ALT_SCREEN)
+    }
+
+    /// Route a wheel or swipe scroll event to mouse reporting, alternate scroll, or scrollback.
+    pub fn handle_scroll(
+        &self,
+        lines: i32,
+        wheel_steps: usize,
+        cell: Option<(u16, u16)>,
+        shift: bool,
+        alt: bool,
+        ctrl: bool,
+    ) {
+        if lines == 0 {
+            return;
+        }
+        let mut term = self.term.lock();
+        let mode = *term.mode();
+        if mode.intersects(TermMode::MOUSE_MODE) && !shift {
+            drop(term);
+            let (col, row) = cell
+                .map(|(c, r)| (c.saturating_add(1), r.saturating_add(1)))
+                .unwrap_or((1, 1));
+            let event = encode_mouse_wheel(
+                lines > 0,
+                col,
+                row,
+                mode.contains(TermMode::SGR_MOUSE),
+                shift,
+                alt,
+                ctrl,
+            );
+            let count = wheel_steps.max(1);
+            let mut bytes = Vec::with_capacity(event.len() * count);
+            for _ in 0..count {
+                bytes.extend_from_slice(&event);
+            }
+            let _ = self.write_bytes(&bytes);
+        } else if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
+            drop(term);
+            let bytes = encode_alt_scroll(
+                lines > 0,
+                lines.unsigned_abs() as usize,
+                mode.contains(TermMode::APP_CURSOR),
+            );
+            let _ = self.write_bytes(&bytes);
+        } else {
+            self.scroll_display_locked(&mut term, lines);
         }
     }
 
@@ -690,6 +747,46 @@ pub fn detect_git_branch(path: &Path) -> Option<String> {
     }
 
     None
+}
+
+/// Encode a mouse wheel event in SGR (`\x1b[<cb;col;rowM`) or X10 (`\x1b[M...`) format.
+pub fn encode_mouse_wheel(
+    scroll_up: bool,
+    col: u16,
+    row: u16,
+    sgr: bool,
+    shift: bool,
+    alt: bool,
+    ctrl: bool,
+) -> Vec<u8> {
+    let cb: u8 = (if scroll_up { 64 } else { 65 })
+        | (if shift { 4 } else { 0 })
+        | (if alt { 8 } else { 0 })
+        | (if ctrl { 16 } else { 0 });
+    let col = col.max(1);
+    let row = row.max(1);
+    if sgr {
+        format!("\x1b[<{cb};{col};{row}M").into_bytes()
+    } else {
+        let col = col.min(223) as u8;
+        let row = row.min(223) as u8;
+        vec![0x1b, b'[', b'M', 32 + cb, 32 + col, 32 + row]
+    }
+}
+
+/// Encode alternate-screen scroll steps as normal (`\x1b[A`/`\x1b[B`) or app-cursor (`\x1bOA`/`\x1bOB`) arrow sequences.
+pub fn encode_alt_scroll(scroll_up: bool, steps: usize, app_cursor: bool) -> Vec<u8> {
+    let seq: &[u8] = match (scroll_up, app_cursor) {
+        (true, true) => b"\x1bOA",
+        (false, true) => b"\x1bOB",
+        (true, false) => b"\x1b[A",
+        (false, false) => b"\x1b[B",
+    };
+    let mut out = Vec::with_capacity(steps * seq.len());
+    for _ in 0..steps {
+        out.extend_from_slice(seq);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1242,5 +1339,100 @@ mod tests {
         );
         assert_eq!(inv_fg, amber.ui.background);
         assert_eq!(inv_bg, amber.ui.foreground);
+    }
+
+    #[test]
+    fn test_encode_mouse_wheel_sgr_and_x10() {
+        // SGR up/down with 1-based clamping
+        assert_eq!(
+            encode_mouse_wheel(true, 0, 0, true, false, false, false),
+            b"\x1b[<64;1;1M"
+        );
+        assert_eq!(
+            encode_mouse_wheel(false, 12, 34, true, false, false, false),
+            b"\x1b[<65;12;34M"
+        );
+        // SGR with modifiers: shift(4) + alt(8) + ctrl(16) = 28 -> 64 | 28 = 92
+        assert_eq!(
+            encode_mouse_wheel(true, 300, 250, true, true, true, true),
+            b"\x1b[<92;300;250M"
+        );
+        // X10 normal mode: 1-based clamping and 223 cap
+        assert_eq!(
+            encode_mouse_wheel(true, 0, 0, false, false, false, false),
+            vec![0x1b, b'[', b'M', 32 + 64, 32 + 1, 32 + 1]
+        );
+        assert_eq!(
+            encode_mouse_wheel(false, 500, 400, false, true, false, true),
+            vec![0x1b, b'[', b'M', 32 + (65 | 4 | 16), 32 + 223, 32 + 223]
+        );
+    }
+
+    #[test]
+    fn test_encode_alt_scroll_normal_and_app_cursor() {
+        assert_eq!(encode_alt_scroll(true, 0, false), b"");
+        assert_eq!(encode_alt_scroll(true, 2, false), b"\x1b[A\x1b[A");
+        assert_eq!(encode_alt_scroll(false, 3, false), b"\x1b[B\x1b[B\x1b[B");
+        assert_eq!(encode_alt_scroll(true, 2, true), b"\x1bOA\x1bOA");
+        assert_eq!(encode_alt_scroll(false, 1, true), b"\x1bOB");
+    }
+
+    #[test]
+    fn test_handle_scroll_routes_mouse_mode_and_alt_screen() {
+        use alacritty_terminal::vte::ansi::Processor;
+
+        let tmpdir = TempDir::new().unwrap();
+        let session =
+            TerminalSession::spawn_with_shell("/bin/sh", tmpdir.path().to_path_buf(), 80, 24)
+                .expect("Failed to spawn PTY");
+
+        // Populate scrollback in normal screen first
+        session
+            .write_bytes(b"seq 1 50; echo PRISM_ALT_DONE\n")
+            .expect("write seq");
+        let start = std::time::Instant::now();
+        while start.elapsed() < Duration::from_secs(3) {
+            if session.history_size() > 0 && !session.search_history("PRISM_ALT_DONE").is_empty() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(30));
+        }
+        assert!(session.history_size() > 0);
+
+        // Normal mode: handle_scroll scrolls display_offset
+        session.handle_scroll(5, 1, Some((3, 4)), false, false, false);
+        assert!(session.display_offset() > 0);
+        session.scroll_to_bottom();
+
+        // Enable alt screen + SGR mouse mode (?1049h ?1000h ?1006h)
+        let mut processor: Processor = Processor::new();
+        {
+            let mut term = session.term.lock();
+            for &b in b"\x1b[?1049h\x1b[?1000h\x1b[?1006h" {
+                processor.advance(&mut *term, b);
+            }
+        }
+        assert!(session.in_alt_screen());
+        assert!(session.mouse_tracking_enabled());
+
+        // With mouse mode active and shift=false, handle_scroll sends SGR wheel to PTY and keeps display_offset=0
+        session.handle_scroll(3, 2, Some((9, 14)), false, false, false);
+        assert_eq!(session.display_offset(), 0);
+
+        // Verify shift=true bypasses mouse mode and leaves alt-screen without crashing
+        session.handle_scroll(3, 1, Some((9, 14)), true, false, false);
+        assert_eq!(session.display_offset(), 0);
+
+        // Leave alt screen and disable mouse tracking; scrollback works again
+        {
+            let mut term = session.term.lock();
+            for &b in b"\x1b[?1006l\x1b[?1000l\x1b[?1049l" {
+                processor.advance(&mut *term, b);
+            }
+        }
+        assert!(!session.in_alt_screen());
+        assert!(!session.mouse_tracking_enabled());
+        session.handle_scroll(5, 1, Some((3, 4)), false, false, false);
+        assert!(session.display_offset() > 0);
     }
 }

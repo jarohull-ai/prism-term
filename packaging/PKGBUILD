@@ -3,8 +3,8 @@
 # Build and install locally from this directory with:
 #   makepkg -si
 #
-# The checksum below pins the tagged v0.4.0 source tarball. The publish step
-# pins v0.4.0.tar.gz SHA-256 right after tagging.
+# The checksum below pins the exact SHA-256 of the tagged v0.4.0 source
+# tarball (https://github.com/jarohull-ai/prism-term/archive/refs/tags/v0.4.0.tar.gz).
 
 pkgname=prism-term
 pkgver=0.4.0
@@ -18,7 +18,7 @@ makedepends=('cargo')
 optdepends=('wl-clipboard: Wayland clipboard integration (wl-copy and wl-paste)'
             'xdg-utils: open URLs with Ctrl+Click (xdg-open)')
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('8cebc27add5aefbce80ab21e06a7e59760908e612bc2ab375e9c3fdaa2f53dfc')
 
 prepare() {
   cd "${pkgname}-${pkgver}"

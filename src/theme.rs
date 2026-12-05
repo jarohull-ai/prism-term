@@ -1325,4 +1325,37 @@ glass_density = 0.92
             expected_fallback
         );
     }
+
+    #[test]
+    fn test_bundled_sample_themes_parse_and_roundtrip() {
+        let themes_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("themes");
+        let expected = [
+            ("dracula.toml", "dracula"),
+            ("nord.toml", "nord"),
+            ("catppuccin-mocha.toml", "catppuccin-mocha"),
+        ];
+
+        for (file_name, expected_slug) in expected {
+            let path = themes_dir.join(file_name);
+            let raw = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+
+            // Verify every ThemeProfile field is explicitly present (no missing keys).
+            let parsed_direct: ThemeProfile = toml::from_str(&raw)
+                .unwrap_or_else(|e| panic!("failed to parse {} directly: {e}", path.display()));
+            assert_eq!(parsed_direct.name, expected_slug);
+            assert_eq!(parsed_direct.clone().clamped(), parsed_direct);
+
+            // Verify load_theme_from_path agrees and round-trips cleanly.
+            let loaded = load_theme_from_path(&path)
+                .unwrap_or_else(|e| panic!("load_theme_from_path({}) failed: {e}", path.display()));
+            assert_eq!(loaded, parsed_direct);
+
+            let serialized = toml::to_string_pretty(&loaded)
+                .unwrap_or_else(|e| panic!("failed to serialize {}: {e}", path.display()));
+            let roundtripped: ThemeProfile = toml::from_str(&serialized)
+                .unwrap_or_else(|e| panic!("failed to re-parse {}: {e}", path.display()));
+            assert_eq!(roundtripped, loaded);
+        }
+    }
 }

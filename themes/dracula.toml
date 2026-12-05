@@ -1,0 +1,50 @@
+# Dracula Glass — PRISM Terminal Theme Profile
+#
+# Install:
+#   mkdir -p ~/.config/prism-term/themes
+#   cp themes/dracula.toml ~/.config/prism-term/themes/
+# Or import directly inside PRISM via Ctrl+, (Settings -> Themes -> Import).
+# Tip: For partial overrides instead of a full profile, you can set `base = "omarchy-ice"`.
+
+name = "dracula"
+display_name = "Dracula Glass"
+mode = "dark"
+
+[ui]
+foreground = "#f8f8f2"
+background = "#282a36"
+cursor = "#f8f8f2"
+selection = "#44475a"
+link = "#8be9fd"
+active_tab = "#bd93f9"
+active_panel_border = "#bd93f9"
+inactive_panel_border = "#44475a"
+glass_accent = "#ff79c6"
+
+[ansi]
+black = "#21222c"
+red = "#ff5555"
+green = "#50fa7b"
+yellow = "#f1fa8c"
+blue = "#bd93f9"
+magenta = "#ff79c6"
+cyan = "#8be9fd"
+white = "#f8f8f2"
+bright_black = "#6272a4"
+bright_red = "#ff6e6e"
+bright_green = "#69ff94"
+bright_yellow = "#ffffa5"
+bright_blue = "#d6acff"
+bright_magenta = "#ff92df"
+bright_cyan = "#a4ffff"
+bright_white = "#ffffff"
+
+[glass]
+glass_density = 0.80
+window_opacity = 0.94
+fresnel_strength = 1.25
+glow_intensity = 1.30
+reflection_strength = 1.05
+border_brightness = 1.15
+reduced_motion = false
+reduced_transparency = false

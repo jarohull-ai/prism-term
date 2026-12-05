@@ -1,0 +1,50 @@
+# Catppuccin Mocha — PRISM Terminal Theme Profile
+#
+# Install:
+#   mkdir -p ~/.config/prism-term/themes
+#   cp themes/catppuccin-mocha.toml ~/.config/prism-term/themes/
+# Or import directly inside PRISM via Ctrl+, (Settings -> Themes -> Import).
+# Tip: For partial overrides instead of a full profile, you can set `base = "omarchy-ice"`.
+
+name = "catppuccin-mocha"
+display_name = "Catppuccin Mocha"
+mode = "dark"
+
+[ui]
+foreground = "#cdd6f4"
+background = "#1e1e2e"
+cursor = "#f5e0dc"
+selection = "#45475a"
+link = "#89b4fa"
+active_tab = "#cba6f7"
+active_panel_border = "#cba6f7"
+inactive_panel_border = "#313244"
+glass_accent = "#89b4fa"
+
+[ansi]
+black = "#45475a"
+red = "#f38ba8"
+green = "#a6e3a1"
+yellow = "#f9e2af"
+blue = "#89b4fa"
+magenta = "#f5c2e7"
+cyan = "#94e2d5"
+white = "#bac2de"
+bright_black = "#585b70"
+bright_red = "#f38ba8"
+bright_green = "#a6e3a1"
+bright_yellow = "#f9e2af"
+bright_blue = "#89b4fa"
+bright_magenta = "#f5c2e7"
+bright_cyan = "#94e2d5"
+bright_white = "#a6adc8"
+
+[glass]
+glass_density = 0.78
+window_opacity = 0.95
+fresnel_strength = 1.05
+glow_intensity = 1.05
+reflection_strength = 1.10
+border_brightness = 1.05
+reduced_motion = false
+reduced_transparency = false

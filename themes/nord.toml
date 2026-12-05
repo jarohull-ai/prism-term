@@ -1,0 +1,50 @@
+# Nord Frost — PRISM Terminal Theme Profile
+#
+# Install:
+#   mkdir -p ~/.config/prism-term/themes
+#   cp themes/nord.toml ~/.config/prism-term/themes/
+# Or import directly inside PRISM via Ctrl+, (Settings -> Themes -> Import).
+# Tip: For partial overrides instead of a full profile, you can set `base = "omarchy-ice"`.
+
+name = "nord"
+display_name = "Nord Frost"
+mode = "dark"
+
+[ui]
+foreground = "#eceff4"
+background = "#2e3440"
+cursor = "#d8dee9"
+selection = "#434c5e"
+link = "#88c0d0"
+active_tab = "#88c0d0"
+active_panel_border = "#88c0d0"
+inactive_panel_border = "#4c566a"
+glass_accent = "#81a1c1"
+
+[ansi]
+black = "#3b4252"
+red = "#bf616a"
+green = "#a3be8c"
+yellow = "#ebcb8b"
+blue = "#81a1c1"
+magenta = "#b48ead"
+cyan = "#88c0d0"
+white = "#e5e9f0"
+bright_black = "#4c566a"
+bright_red = "#bf616a"
+bright_green = "#a3be8c"
+bright_yellow = "#ebcb8b"
+bright_blue = "#81a1c1"
+bright_magenta = "#b48ead"
+bright_cyan = "#8fbcbb"
+bright_white = "#eceff4"
+
+[glass]
+glass_density = 0.74
+window_opacity = 0.93
+fresnel_strength = 1.10
+glow_intensity = 0.90
+reflection_strength = 1.35
+border_brightness = 1.05
+reduced_motion = false
+reduced_transparency = false

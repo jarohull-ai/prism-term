@@ -13,7 +13,7 @@
 [![Vulkan](https://img.shields.io/badge/Vulkan-wgpu%200.19-0ea5e9?style=flat-square&logo=vulkan&logoColor=white)](https://wgpu.rs/)
 [![Wayland](https://img.shields.io/badge/Wayland-Hyprland-38bdf8?style=flat-square&logo=wayland&logoColor=white)](https://hyprland.org/)
 
-[Demo](#-live-demo) · [Views](#the-four-views) · [Features](#features) · [Architecture](#architecture) · [Quick Start](#quick-start) · [Shortcuts](#shortcuts--gestures) · [Hyprland & Omarchy](#hyprland--omarchy)
+[Demo](#-live-demo) · [Features](#features) · [Quick Start](#quick-start) · [Wiki](https://github.com/jarohull-ai/prism-term/wiki) · [Views](#the-four-views) · [Architecture](#architecture) · [Shortcuts](#shortcuts--gestures) · [Hyprland & Omarchy](#hyprland--omarchy)
 
 </div>
 
@@ -182,6 +182,28 @@ default_view = "Orbit3D"               # Orbit3D, Flip3D, Grid, Focus
 startup_panels = 3                     # 1 – 16
 auto_panel_on_project_change = false   # Spawn a new panel when cd'ing into a new Git repo
 ```
+
+### Sample Themes
+
+Three ready-to-import glass profiles ship in `themes/` — each is plain TOML you can read, tweak, or fork:
+
+| File | Profile | Vibe |
+|------|---------|------|
+| `themes/dracula.toml` | **Dracula Glass** | Purple-tinted neon on deep charcoal |
+| `themes/nord.toml` | **Nord Frost** | Cool arctic blues with a soft glass sheen |
+| `themes/catppuccin-mocha.toml` | **Catppuccin Mocha** | Warm pastel mocha with muted accents |
+
+Copy them into your config directory and launch straight into one:
+
+```bash
+mkdir -p ~/.config/prism-term/themes
+cp themes/*.toml ~/.config/prism-term/themes/
+prism-term --theme dracula        # or: nord, catppuccin-mocha
+```
+
+Prefer a live preview? Open the `Ctrl+,` Settings Panel and pick or import any profile without restarting.
+
+Full field-by-field reference — `[ui]`, `[ansi]`, `[glass]`, `base = "<preset>"` inheritance, and range clamping — lives in the [Themes & Glass Profiles wiki guide](https://github.com/jarohull-ai/prism-term/wiki/Themes-and-Glass-Profiles).
 
 ---
 

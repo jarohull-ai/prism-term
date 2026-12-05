@@ -626,22 +626,57 @@ pub fn detect_git_root(path: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Detects the current Git branch name by reading `.git/HEAD`.
+/// Resolves the actual Git directory for a repository root.
+/// Supports both standard `.git/` directories and `.git` files (`gitdir: <path>`)
+/// used by Git worktrees and submodules.
+fn resolve_git_dir(repo_root: &Path) -> Option<PathBuf> {
+    let dot_git = repo_root.join(".git");
+    if dot_git.is_dir() {
+        return Some(dot_git);
+    }
+    if dot_git.is_file() {
+        let content = std::fs::read_to_string(&dot_git).ok()?;
+        let first_line = content.lines().next()?.trim();
+        let raw_gitdir = first_line.strip_prefix("gitdir:")?.trim();
+        if raw_gitdir.is_empty() {
+            return None;
+        }
+        let gitdir = Path::new(raw_gitdir);
+        if gitdir.is_absolute() {
+            return Some(gitdir.to_path_buf());
+        }
+        return Some(repo_root.join(gitdir));
+    }
+    None
+}
+
+/// Detects the current Git branch name by reading `<gitdir>/HEAD`.
 pub fn detect_git_branch(path: &Path) -> Option<String> {
     let git_root = detect_git_root(path)?;
-    let head_path = git_root.join(".git/HEAD");
+    let git_dir = resolve_git_dir(&git_root)?;
+    let head_path = git_dir.join("HEAD");
 
     let content = std::fs::read_to_string(&head_path).ok()?;
     let content = content.trim();
 
     // HEAD format: "ref: refs/heads/main\n"
     if let Some(branch_part) = content.strip_prefix("ref: refs/heads/") {
-        return Some(branch_part.to_string());
+        let branch = branch_part.trim();
+        if !branch.is_empty() {
+            return Some(branch.to_string());
+        }
+        return None;
     }
 
-    // Detached HEAD: return short SHA
-    if content.len() >= 7 {
-        return Some(content[..7].to_string());
+    if content.starts_with("ref:") {
+        return None;
+    }
+
+    // Detached HEAD: return short 7-char SHA
+    if let Some(short_sha) = content.get(..7) {
+        if !short_sha.chars().any(char::is_whitespace) {
+            return Some(short_sha.to_string());
+        }
     }
 
     None
@@ -690,6 +725,89 @@ mod tests {
         std::fs::write(git_dir.join("HEAD"), "1234567abcdefg\n").unwrap();
         let branch = detect_git_branch(repo_root);
         assert_eq!(branch, Some("1234567".to_string()));
+    }
+
+    #[test]
+    fn test_detect_git_worktree_relative_gitdir_nested_branch() {
+        let tmpdir = TempDir::new().unwrap();
+        let real_git_dir = tmpdir.path().join("main-repo/.git/worktrees/wt1");
+        std::fs::create_dir_all(&real_git_dir).unwrap();
+        std::fs::write(
+            real_git_dir.join("HEAD"),
+            "ref: refs/heads/feat/worktree-test\r\n",
+        )
+        .unwrap();
+
+        let wt_root = tmpdir.path().join("wt1");
+        let wt_sub = wt_root.join("src/nested");
+        std::fs::create_dir_all(&wt_sub).unwrap();
+        std::fs::write(
+            wt_root.join(".git"),
+            "gitdir: ../main-repo/.git/worktrees/wt1\n",
+        )
+        .unwrap();
+
+        assert_eq!(detect_git_root(&wt_sub), Some(wt_root.clone()));
+        assert_eq!(
+            detect_git_branch(&wt_sub),
+            Some("feat/worktree-test".to_string())
+        );
+    }
+
+    #[test]
+    fn test_detect_git_worktree_absolute_gitdir_detached_head() {
+        let tmpdir = TempDir::new().unwrap();
+        let real_git_dir = tmpdir.path().join("actual-git-dir");
+        std::fs::create_dir_all(&real_git_dir).unwrap();
+        std::fs::write(
+            real_git_dir.join("HEAD"),
+            "a1b2c3d4e5f6789012345678901234567890abcd  \n",
+        )
+        .unwrap();
+
+        let wt_root = tmpdir.path().join("worktree");
+        std::fs::create_dir_all(&wt_root).unwrap();
+        std::fs::write(
+            wt_root.join(".git"),
+            format!("gitdir: {}\n", real_git_dir.display()),
+        )
+        .unwrap();
+
+        assert_eq!(detect_git_root(&wt_root), Some(wt_root.clone()));
+        assert_eq!(detect_git_branch(&wt_root), Some("a1b2c3d".to_string()));
+    }
+
+    #[test]
+    fn test_detect_git_branch_corrupt_and_missing_gitdir() {
+        let tmpdir = TempDir::new().unwrap();
+
+        // Corrupt .git file without gitdir prefix
+        let corrupt_root = tmpdir.path().join("corrupt");
+        std::fs::create_dir_all(&corrupt_root).unwrap();
+        std::fs::write(corrupt_root.join(".git"), "not a valid gitdir\n").unwrap();
+        assert_eq!(detect_git_branch(&corrupt_root), None);
+
+        // Empty gitdir value
+        let empty_root = tmpdir.path().join("empty");
+        std::fs::create_dir_all(&empty_root).unwrap();
+        std::fs::write(empty_root.join(".git"), "gitdir:   \n").unwrap();
+        assert_eq!(detect_git_branch(&empty_root), None);
+
+        // Missing target gitdir
+        let missing_root = tmpdir.path().join("missing");
+        std::fs::create_dir_all(&missing_root).unwrap();
+        std::fs::write(
+            missing_root.join(".git"),
+            "gitdir: ./does-not-exist/worktrees/wt\n",
+        )
+        .unwrap();
+        assert_eq!(detect_git_branch(&missing_root), None);
+
+        // Non-branch ref in HEAD
+        let tag_root = tmpdir.path().join("tag_ref");
+        std::fs::create_dir_all(tag_root.join(".git")).unwrap();
+        std::fs::write(tag_root.join(".git/HEAD"), "ref: refs/tags/v1.0.0\n").unwrap();
+        assert_eq!(detect_git_branch(&tag_root), None);
     }
 
     #[test]

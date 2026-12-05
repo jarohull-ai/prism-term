@@ -46,27 +46,79 @@ impl PrismConfig {
         }
     }
 
-    /// Save configuration to a TOML file
+    /// Save configuration to a TOML file atomically via a sibling temp file and rename
     pub fn save_to_path(path: &Path, cfg: &PrismConfig) -> Result<(), String> {
-        // Create parent directories if needed
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("Failed to create config directory: {}", e))?;
-        }
+        let parent = match path.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p,
+            _ => Path::new("."),
+        };
+
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create config directory: {}", e))?;
+
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("config.toml");
+        let tmp_path = parent.join(format!(".{}.tmp.{}", file_name, std::process::id()));
 
         let toml = Self::to_toml(cfg);
-        std::fs::write(path, toml).map_err(|e| format!("Failed to write config: {}", e))
+        if let Err(e) = std::fs::write(&tmp_path, toml) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(format!("Failed to write config: {}", e));
+        }
+
+        if let Err(e) = std::fs::rename(&tmp_path, path) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(format!("Failed to rename config file: {}", e));
+        }
+
+        Ok(())
+    }
+
+    /// Strip inline `# ...` comments outside single-quoted or double-quoted strings
+    fn strip_inline_comment(line: &str) -> &str {
+        let mut in_double_quote = false;
+        let mut in_single_quote = false;
+        let mut escaped = false;
+
+        for (idx, ch) in line.char_indices() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if in_double_quote {
+                if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    in_double_quote = false;
+                }
+            } else if in_single_quote {
+                if ch == '\'' {
+                    in_single_quote = false;
+                }
+            } else {
+                match ch {
+                    '"' => in_double_quote = true,
+                    '\'' => in_single_quote = true,
+                    '#' => return &line[..idx],
+                    _ => {}
+                }
+            }
+        }
+
+        line
     }
 
     /// Parse a simple TOML string into PrismConfig
     fn parse_toml(content: &str) -> Self {
         let mut cfg = Self::default();
 
-        for line in content.lines() {
-            let line = line.trim();
+        for raw_line in content.lines() {
+            let line = Self::strip_inline_comment(raw_line).trim();
 
-            // Skip comments and empty lines
-            if line.is_empty() || line.starts_with('#') {
+            // Skip empty lines and section headers (e.g. [prism], [ui])
+            if line.is_empty() || (line.starts_with('[') && line.ends_with(']')) {
                 continue;
             }
 
@@ -152,8 +204,9 @@ impl PrismConfig {
     /// Parse a quoted string value
     fn parse_string(value: &str) -> Option<String> {
         let value = value.trim();
-        if (value.starts_with('"') && value.ends_with('"'))
-            || (value.starts_with('\'') && value.ends_with('\''))
+        if value.len() >= 2
+            && ((value.starts_with('"') && value.ends_with('"'))
+                || (value.starts_with('\'') && value.ends_with('\'')))
         {
             Some(value[1..value.len() - 1].to_string())
         } else {
@@ -327,5 +380,93 @@ startup_panels = 100
         assert_eq!(PrismConfig::parse_bool("off"), Some(false));
         assert_eq!(PrismConfig::parse_bool("1"), Some(true));
         assert_eq!(PrismConfig::parse_bool("0"), Some(false));
+    }
+
+    #[test]
+    fn test_parse_inline_comments_quotes_and_sections() {
+        let toml = r#"
+[prism] # section header with comment
+language = 'pl' # single-quoted language
+font_size = 22.5 # inline comment on float
+glass_density = 0.65 # inline comment on density
+default_view = "Grid" # double-quoted string
+startup_panels = 6 # inline comment on int
+auto_panel_on_project_change = true # inline comment on bool
+
+[ui]
+# full line comment
+"#;
+
+        let cfg = PrismConfig::parse_toml(toml);
+        assert_eq!(cfg.language, Some(Lang::Pl));
+        assert_eq!(cfg.font_size, 22.5);
+        assert_eq!(cfg.glass_density, 0.65);
+        assert_eq!(cfg.default_view, ViewMode::Grid);
+        assert_eq!(cfg.startup_panels, 6);
+        assert!(cfg.auto_panel_on_project_change);
+
+        // Double quotes for language and single quotes for default_view
+        let toml_swapped = r#"
+[prism]
+language = "de" # German
+default_view = 'Flip3D' # Flip3D view
+"#;
+        let cfg_swapped = PrismConfig::parse_toml(toml_swapped);
+        assert_eq!(cfg_swapped.language, Some(Lang::De));
+        assert_eq!(cfg_swapped.default_view, ViewMode::Flip3D);
+
+        // `#` inside quotes must not be treated as a comment
+        assert_eq!(
+            PrismConfig::strip_inline_comment(r#"key = "val#1" # trailing"#),
+            r#"key = "val#1" "#
+        );
+        assert_eq!(
+            PrismConfig::strip_inline_comment("key = 'val#2' # trailing"),
+            "key = 'val#2' "
+        );
+        // Single-quote edge case must not panic
+        assert_eq!(PrismConfig::parse_string("\""), None);
+        assert_eq!(PrismConfig::parse_string("'"), None);
+    }
+
+    #[test]
+    fn test_atomic_save_overwrites_cleanly() {
+        let tmpdir = TempDir::new().unwrap();
+        let path = tmpdir.path().join("config.toml");
+
+        let cfg1 = PrismConfig {
+            language: Some(Lang::En),
+            font_size: 14.0,
+            glass_density: 0.70,
+            default_view: ViewMode::Orbit3D,
+            startup_panels: 2,
+            auto_panel_on_project_change: false,
+        };
+        PrismConfig::save_to_path(&path, &cfg1).unwrap();
+
+        let cfg2 = PrismConfig {
+            language: Some(Lang::Pl),
+            font_size: 20.0,
+            glass_density: 0.90,
+            default_view: ViewMode::Focus,
+            startup_panels: 4,
+            auto_panel_on_project_change: true,
+        };
+        PrismConfig::save_to_path(&path, &cfg2).unwrap();
+
+        let loaded = PrismConfig::load_from_path(&path);
+        assert_eq!(loaded.language, Some(Lang::Pl));
+        assert_eq!(loaded.font_size, 20.0);
+        assert_eq!(loaded.glass_density, 0.90);
+        assert_eq!(loaded.default_view, ViewMode::Focus);
+        assert_eq!(loaded.startup_panels, 4);
+        assert!(loaded.auto_panel_on_project_change);
+
+        // Ensure no leftover temp files remain in the directory
+        let entries: Vec<_> = std::fs::read_dir(tmpdir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec!["config.toml".to_string()]);
     }
 }

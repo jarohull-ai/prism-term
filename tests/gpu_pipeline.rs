@@ -135,22 +135,30 @@ fn test_gpu_2pass_offscreen_render() {
         ..Default::default()
     });
 
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+    // Prefer a real GPU (for example RX 9060 XT). Headless CI has only Mesa Lavapipe,
+    // which wgpu exposes when force_fallback_adapter is true.
+    let hardware = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         compatible_surface: None,
         force_fallback_adapter: false,
-    }))
-    .or_else(|| {
-        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+    }));
+    let (adapter, adapter_kind) = if let Some(adapter) = hardware {
+        (adapter, "hardware")
+    } else {
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::LowPower,
             compatible_surface: None,
             force_fallback_adapter: true,
         }))
-    })
-    .expect("A real wgpu adapter (Vulkan/GL/fallback) is required for GPU 2-pass test");
+        .expect(
+            "A hardware GPU or software Vulkan ICD (Mesa Lavapipe) is required for the GPU 2-pass test",
+        );
+        (adapter, "software fallback")
+    };
 
     eprintln!(
-        "[test_gpu_2pass_offscreen_render] Using GPU adapter: {} ({:?})",
+        "[test_gpu_2pass_offscreen_render] Using {} adapter: {} ({:?})",
+        adapter_kind,
         adapter.get_info().name,
         adapter.get_info().backend
     );

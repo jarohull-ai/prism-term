@@ -32,7 +32,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libwayland-dev libxkbcommon-dev \
-            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            mesa-vulkan-drivers fonts-dejavu-core
+
+      - name: Test (lib and bins)
+        run: cargo test --lib --bins
+
+      - name: GPU 2-pass Vulkan (Mesa Lavapipe)
+        run: env -u FONTCONFIG_FILE WGPU_BACKEND=vulkan cargo test --test gpu_pipeline -- --nocapture
 
       - name: Build release binary
         run: cargo build --release --locked

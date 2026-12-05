@@ -145,7 +145,7 @@ cargo build --release
 
 ### GPU & CI Note
 
-PRISM needs a real Vulkan GPU — there is no software fallback, and no, `llvmpipe` does not count as a starship. The end-to-end renderer test (`tests/gpu_pipeline.rs`) compiles both WGSL shaders and reads rendered pixels back, so it runs locally with `cargo test` on actual Vulkan hardware. GitHub CI runners have no GPU, so CI runs `cargo test --lib --bins` (plus `fmt` and `clippy`), and release binaries are built on `ubuntu-latest` by `.github/workflows/release.yml`.
+The 2-pass renderer test (`tests/gpu_pipeline.rs`) compiles both WGSL shaders and asserts non-zero pixels. It prefers a hardware Vulkan GPU and falls back to a software ICD such as Mesa Lavapipe. GitHub CI and Release workflows install `mesa-vulkan-drivers` and run that test (plus `cargo test --lib --bins`) before a release binary is built.
 
 ### CLI Flags
 

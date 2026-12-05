@@ -5,8 +5,8 @@ use crate::input::{copy_text_to_clipboard, paste_text_from_clipboard};
 use crate::PrismTerminalApp;
 use log::{error, info, warn};
 use prism_term::{
-    accent_rgb_f32, extract_selected_text, tr, ContextMenuAction, HudAction, LayoutEngine,
-    PrismConfig, TerminalCell, TerminalSession, TerminalSnapshot, TextKey, ViewMode,
+    accent_rgb_f32, extract_selected_text, rgb_u8_to_f32, tr, ContextMenuAction, HudAction,
+    LayoutEngine, PrismConfig, TerminalCell, TerminalSession, TerminalSnapshot, TextKey, ViewMode,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -18,13 +18,16 @@ impl PrismTerminalApp {
         let Some(ref path) = self.config_path else {
             return;
         };
+        let existing = PrismConfig::load_from_path(path);
         let cfg = PrismConfig {
+            active_theme: self.active_theme.name.clone(),
             language: Some(self.lang),
             font_size: self.font_size,
             glass_density: self.workspace.glass_density,
             default_view: self.view_mode,
             startup_panels: self.startup_panels,
             auto_panel_on_project_change: self.workspace.auto_panel_on_project_change,
+            ..existing
         };
         if let Err(e) = PrismConfig::save_to_path(path, &cfg) {
             warn!("Failed to save config to {:?}: {}", path, e);
@@ -287,7 +290,11 @@ impl PrismTerminalApp {
         if now.duration_since(self.last_cwd_sync) >= Duration::from_millis(250) {
             self.last_cwd_sync = now;
             self.sync_live_cwds();
-            self.accent_rgb = accent_rgb_f32();
+            self.accent_rgb = if self.active_theme.name == "omarchy-ice" {
+                accent_rgb_f32()
+            } else {
+                rgb_u8_to_f32(self.active_theme.ui.glass_accent)
+            };
         }
 
         self.sync_panel_caches();
@@ -502,7 +509,9 @@ impl PrismTerminalApp {
         if let Some(Some(ref snap)) = self.cached_snapshots.get(active_idx) {
             return Some(snap.lines.clone());
         }
-        let snap = self.active_session().map(|s| s.snapshot())?;
+        let snap = self
+            .active_session()
+            .map(|s| s.snapshot_with_theme(&self.active_theme))?;
         let lines = snap.lines.clone();
         if active_idx < self.cached_snapshots.len() {
             self.cached_snapshots[active_idx] = Some(snap);
@@ -714,5 +723,44 @@ mod tests {
         let now = Instant::now();
         assert_eq!(app.current_toast(now).as_deref(), Some("Hello"));
         assert!(app.current_toast(now + Duration::from_secs(3)).is_none());
+    }
+
+    #[test]
+    fn test_save_config_persists_active_theme_and_preserves_fields() {
+        let dir =
+            std::env::temp_dir().join(format!("prism-term-save-cfg-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+
+        let initial = PrismConfig {
+            active_theme: "obsidian-smoke".to_string(),
+            font_family: Some("JetBrainsMono Nerd Font".to_string()),
+            line_height: 1.45,
+            window_opacity: 0.88,
+            reduced_motion: true,
+            reduced_transparency: true,
+            ..PrismConfig::default()
+        };
+        PrismConfig::save_to_path(&path, &initial).unwrap();
+
+        let cli = prism_term::CliArgs {
+            theme: Some("amber-hud".to_string()),
+            ..prism_term::CliArgs::default()
+        };
+        let app = PrismTerminalApp::from_cli_and_config(cli, initial, Some(path.clone()));
+        app.save_config();
+
+        let reloaded = PrismConfig::load_from_path(&path);
+        assert_eq!(reloaded.active_theme, "amber-hud");
+        assert_eq!(
+            reloaded.font_family.as_deref(),
+            Some("JetBrainsMono Nerd Font")
+        );
+        assert!((reloaded.line_height - 1.45).abs() < 0.001);
+        assert!((reloaded.window_opacity - 0.88).abs() < 0.001);
+        assert!(reloaded.reduced_motion);
+        assert!(reloaded.reduced_transparency);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

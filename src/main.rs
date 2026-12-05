@@ -11,11 +11,11 @@ use crate::app_actions::empty_snapshot;
 use log::{error, info, warn};
 use prism_term::panel_pass::{PANEL_TEX_HEIGHT, PANEL_TEX_WIDTH};
 use prism_term::{
-    accent_rgb_f32, compute_terminal_grid, detect_system_language, parse_cli_args,
-    shell_quote_path, CliArgs, ContextMenuView, HudInfo, Lang, LayoutEngine, OrbitInertia,
-    PanelDrawItem, PanelHeaderInfo, PanelOverlay, PanelRenderCache, PanelRenderer, PrismConfig,
-    ScenePass, SearchBarView, SearchMatch, TerminalSnapshot, TextSelection, TouchManager, ViewMode,
-    Workspace,
+    compute_terminal_grid, default_themes_dir, detect_system_language, parse_cli_args,
+    resolve_theme, rgb_u8_to_f32, shell_quote_path, CliArgs, ContextMenuView, HudInfo, Lang,
+    LayoutEngine, OrbitInertia, PanelDrawItem, PanelHeaderInfo, PanelOverlay, PanelRenderCache,
+    PanelRenderer, PrismConfig, ScenePass, SearchBarView, SearchMatch, TerminalSnapshot,
+    TextSelection, ThemeProfile, TouchManager, ViewMode, Workspace,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -46,6 +46,7 @@ pub(crate) struct PrismTerminalApp {
     layout_engine: LayoutEngine,
     cached_snapshots: Vec<Option<TerminalSnapshot>>,
     cached_panel_ids: Vec<u64>,
+    active_theme: ThemeProfile,
     accent_rgb: [f32; 3],
     start_time: Instant,
     last_frame: Instant,
@@ -101,6 +102,18 @@ impl PrismTerminalApp {
             cfg.startup_panels.clamp(1, 16)
         };
         let font_size = cfg.font_size.clamp(10.0, 28.0);
+        let requested_theme = cli
+            .theme
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                let s = cfg.active_theme.trim();
+                (!s.is_empty()).then_some(s)
+            })
+            .unwrap_or("omarchy-ice");
+        let active_theme = resolve_theme(requested_theme, default_themes_dir().as_deref());
+        let accent_rgb = rgb_u8_to_f32(active_theme.ui.glass_accent);
 
         PrismTerminalApp {
             window: None,
@@ -109,7 +122,8 @@ impl PrismTerminalApp {
             layout_engine: LayoutEngine::new(0, view_mode),
             cached_snapshots: Vec::new(),
             cached_panel_ids: Vec::new(),
-            accent_rgb: accent_rgb_f32(),
+            active_theme,
+            accent_rgb,
             start_time: now,
             last_frame: now,
             last_cwd_sync: now,
@@ -390,9 +404,11 @@ impl PrismTerminalApp {
                     .is_none();
 
                 if needs_render {
-                    let snapshot = session_ref.map(|s| s.snapshot()).unwrap_or_else(|| {
-                        empty_snapshot(panel.root_dir.clone(), panel.git_branch.clone())
-                    });
+                    let snapshot = session_ref
+                        .map(|s| s.snapshot_with_theme(&self.active_theme))
+                        .unwrap_or_else(|| {
+                            empty_snapshot(panel.root_dir.clone(), panel.git_branch.clone())
+                        });
                     if is_active {
                         self.mouse_tracking = snapshot.mouse_tracking;
                     }
@@ -682,5 +698,41 @@ mod tests {
         assert_eq!(app.workspace.panels.len(), 0);
         assert_eq!(app.frame_count, 0);
         assert_eq!(app.view_mode, ViewMode::Orbit3D);
+        assert_eq!(app.active_theme.name, "omarchy-ice");
+    }
+
+    #[test]
+    fn test_cli_theme_priority_and_config_resolution() {
+        // 1. CLI --theme overrides config.active_theme
+        let cli = CliArgs {
+            theme: Some("amber-hud".to_string()),
+            ..CliArgs::default()
+        };
+        let cfg = PrismConfig {
+            active_theme: "obsidian-smoke".to_string(),
+            ..PrismConfig::default()
+        };
+        let app = PrismTerminalApp::from_cli_and_config(cli, cfg, None);
+        assert_eq!(app.active_theme.name, "amber-hud");
+        assert_eq!(
+            app.accent_rgb,
+            rgb_u8_to_f32(app.active_theme.ui.glass_accent)
+        );
+
+        // 2. Without CLI --theme, config.active_theme is used
+        let cfg = PrismConfig {
+            active_theme: "high-contrast".to_string(),
+            ..PrismConfig::default()
+        };
+        let app = PrismTerminalApp::from_cli_and_config(CliArgs::default(), cfg, None);
+        assert_eq!(app.active_theme.name, "high-contrast");
+
+        // 3. Unknown/empty theme falls back cleanly to omarchy-ice
+        let cli = CliArgs {
+            theme: Some("nonexistent-theme".to_string()),
+            ..CliArgs::default()
+        };
+        let app = PrismTerminalApp::from_cli_and_config(cli, PrismConfig::default(), None);
+        assert_eq!(app.active_theme.name, "omarchy-ice");
     }
 }

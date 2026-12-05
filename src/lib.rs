@@ -41,6 +41,12 @@ pub use selection::{
     extract_selected_text, select_line_at, select_word_at, shell_quote_path, url_at_cell,
     uv_to_cell, CellMetrics, GridPoint, TextSelection,
 };
-pub use theme::accent_rgb_f32;
+pub use theme::{
+    accent_rgb_f32, accent_rgb_u8, default_themes_dir, format_hex_rgb, hex_to_rgb_f32,
+    list_available_themes, load_theme_from_path, parse_hex_rgb, parse_theme_toml, resolve_theme,
+    rgb_u8_to_f32, save_theme_to_path, AnsiPalette, AnsiPalettePatch, ColorSchemeMode,
+    GlassSettings, GlassSettingsPatch, ThemePatch, ThemeProfile, UiColors, UiColorsPatch,
+    BUILTIN_THEME_NAMES,
+};
 pub use touch::{OrbitInertia, TouchGesture, TouchManager};
 pub use workspace::{Panel, Tab, Workspace};

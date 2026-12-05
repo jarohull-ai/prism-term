@@ -1,3 +1,4 @@
+use crate::theme::ThemeProfile;
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
 use alacritty_terminal::grid::{Dimensions, Scroll};
@@ -437,8 +438,14 @@ impl TerminalSession {
         }
     }
 
-    /// Returns a snapshot of the current terminal state.
+    /// Returns a snapshot of the current terminal state using the default built-in theme.
     pub fn snapshot(&self) -> TerminalSnapshot {
+        self.snapshot_with_theme(&ThemeProfile::default())
+    }
+
+    /// Returns a snapshot of the current terminal state with ANSI/UI colors resolved from `theme`.
+    /// 24-bit Truecolor (`Color::Spec`) cells are preserved bit-for-bit regardless of `theme`.
+    pub fn snapshot_with_theme(&self, theme: &ThemeProfile) -> TerminalSnapshot {
         let term = self.term.lock();
         let display_offset = term.grid().display_offset();
         let history_size = term.grid().history_size();
@@ -461,15 +468,7 @@ impl TerminalSession {
             }
 
             let cell = indexed.cell;
-            let fg = cell_color_to_rgb(cell.fg);
-            let bg = cell_color_to_rgb(cell.bg);
-
-            // Handle inverse video
-            let (fg, bg) = if cell.flags.contains(Flags::INVERSE) {
-                (bg, fg)
-            } else {
-                (fg, bg)
-            };
+            let (fg, bg) = resolve_cell_colors_with_theme(cell.fg, cell.bg, cell.flags, theme);
 
             current_line.push(TerminalCell { ch: cell.c, fg, bg });
         }
@@ -519,78 +518,89 @@ impl Drop for TerminalSession {
     }
 }
 
-/// Convert alacritty Color to RGB tuple.
-fn cell_color_to_rgb(color: alacritty_terminal::vte::ansi::Color) -> (u8, u8, u8) {
+/// Resolve foreground and background cell colors against `theme`, swapping on `Flags::INVERSE`.
+pub fn resolve_cell_colors_with_theme(
+    fg: alacritty_terminal::vte::ansi::Color,
+    bg: alacritty_terminal::vte::ansi::Color,
+    flags: Flags,
+    theme: &ThemeProfile,
+) -> ((u8, u8, u8), (u8, u8, u8)) {
+    let fg_rgb = resolve_color_with_theme(fg, theme);
+    let bg_rgb = resolve_color_with_theme(bg, theme);
+    if flags.contains(Flags::INVERSE) {
+        (bg_rgb, fg_rgb)
+    } else {
+        (fg_rgb, bg_rgb)
+    }
+}
+
+/// Convert alacritty `Color` to RGB tuple using `theme` for named and 0..=15 indexed colors.
+/// 24-bit Truecolor (`Color::Spec`) is always returned bit-for-bit unchanged.
+pub fn resolve_color_with_theme(
+    color: alacritty_terminal::vte::ansi::Color,
+    theme: &ThemeProfile,
+) -> (u8, u8, u8) {
     use alacritty_terminal::vte::ansi::Color;
 
     match color {
-        Color::Named(named) => named_color_to_rgb(named),
-        Color::Indexed(idx) => indexed_color_to_rgb(idx),
+        Color::Named(named) => ansi_color_to_rgb_with_theme(named, theme),
+        Color::Indexed(idx) => indexed_color_to_rgb_with_theme(idx, theme),
         Color::Spec(spec) => (spec.r, spec.g, spec.b),
     }
 }
 
-/// Convert named color to RGB.
-fn named_color_to_rgb(color: alacritty_terminal::vte::ansi::NamedColor) -> (u8, u8, u8) {
+/// Dim an RGB color by scaling each channel by `2 / 3`.
+fn dim_rgb((r, g, b): (u8, u8, u8)) -> (u8, u8, u8) {
+    (
+        ((r as u16 * 2) / 3) as u8,
+        ((g as u16 * 2) / 3) as u8,
+        ((b as u16 * 2) / 3) as u8,
+    )
+}
+
+/// Convert named color to RGB using `theme.ansi` and `theme.ui`.
+pub fn ansi_color_to_rgb_with_theme(
+    color: alacritty_terminal::vte::ansi::NamedColor,
+    theme: &ThemeProfile,
+) -> (u8, u8, u8) {
     use alacritty_terminal::vte::ansi::NamedColor;
     match color {
-        NamedColor::Black => (0, 0, 0),
-        NamedColor::Red => (204, 0, 0),
-        NamedColor::Green => (0, 204, 0),
-        NamedColor::Yellow => (204, 102, 0),
-        NamedColor::Blue => (0, 0, 204),
-        NamedColor::Magenta => (204, 0, 204),
-        NamedColor::Cyan => (0, 204, 204),
-        NamedColor::White => (229, 229, 229),
-        NamedColor::BrightBlack => (127, 127, 127),
-        NamedColor::BrightRed => (255, 0, 0),
-        NamedColor::BrightGreen => (0, 255, 0),
-        NamedColor::BrightYellow => (255, 255, 0),
-        NamedColor::BrightBlue => (0, 0, 255),
-        NamedColor::BrightMagenta => (255, 0, 255),
-        NamedColor::BrightCyan => (0, 255, 255),
-        NamedColor::BrightWhite => (255, 255, 255),
-        NamedColor::Foreground => (229, 229, 229),
-        NamedColor::Background => (0, 0, 0),
-        NamedColor::Cursor => (229, 229, 229),
-        NamedColor::DimBlack => (0, 0, 0),
-        NamedColor::DimRed => (127, 0, 0),
-        NamedColor::DimGreen => (0, 127, 0),
-        NamedColor::DimYellow => (127, 76, 0),
-        NamedColor::DimBlue => (0, 0, 127),
-        NamedColor::DimMagenta => (127, 0, 127),
-        NamedColor::DimCyan => (0, 127, 127),
-        NamedColor::DimWhite => (127, 127, 127),
-        NamedColor::BrightForeground => (255, 255, 255),
-        NamedColor::DimForeground => (127, 127, 127),
+        NamedColor::Black => theme.ansi.black,
+        NamedColor::Red => theme.ansi.red,
+        NamedColor::Green => theme.ansi.green,
+        NamedColor::Yellow => theme.ansi.yellow,
+        NamedColor::Blue => theme.ansi.blue,
+        NamedColor::Magenta => theme.ansi.magenta,
+        NamedColor::Cyan => theme.ansi.cyan,
+        NamedColor::White => theme.ansi.white,
+        NamedColor::BrightBlack => theme.ansi.bright_black,
+        NamedColor::BrightRed => theme.ansi.bright_red,
+        NamedColor::BrightGreen => theme.ansi.bright_green,
+        NamedColor::BrightYellow => theme.ansi.bright_yellow,
+        NamedColor::BrightBlue => theme.ansi.bright_blue,
+        NamedColor::BrightMagenta => theme.ansi.bright_magenta,
+        NamedColor::BrightCyan => theme.ansi.bright_cyan,
+        NamedColor::BrightWhite => theme.ansi.bright_white,
+        NamedColor::Foreground | NamedColor::BrightForeground => theme.ui.foreground,
+        NamedColor::Background => theme.ui.background,
+        NamedColor::Cursor => theme.ui.cursor,
+        NamedColor::DimBlack => dim_rgb(theme.ansi.black),
+        NamedColor::DimRed => dim_rgb(theme.ansi.red),
+        NamedColor::DimGreen => dim_rgb(theme.ansi.green),
+        NamedColor::DimYellow => dim_rgb(theme.ansi.yellow),
+        NamedColor::DimBlue => dim_rgb(theme.ansi.blue),
+        NamedColor::DimMagenta => dim_rgb(theme.ansi.magenta),
+        NamedColor::DimCyan => dim_rgb(theme.ansi.cyan),
+        NamedColor::DimWhite => dim_rgb(theme.ansi.white),
+        NamedColor::DimForeground => dim_rgb(theme.ui.foreground),
     }
 }
 
-/// Convert 256-color indexed color to RGB.
-fn indexed_color_to_rgb(idx: u8) -> (u8, u8, u8) {
-    use alacritty_terminal::vte::ansi::NamedColor;
-
+/// Convert 256-color indexed color to RGB using `theme.ansi` for `0..=15`.
+fn indexed_color_to_rgb_with_theme(idx: u8, theme: &ThemeProfile) -> (u8, u8, u8) {
     // Standard 16 colors (0-15)
     if idx < 16 {
-        return named_color_to_rgb(match idx {
-            0 => NamedColor::Black,
-            1 => NamedColor::Red,
-            2 => NamedColor::Green,
-            3 => NamedColor::Yellow,
-            4 => NamedColor::Blue,
-            5 => NamedColor::Magenta,
-            6 => NamedColor::Cyan,
-            7 => NamedColor::White,
-            8 => NamedColor::BrightBlack,
-            9 => NamedColor::BrightRed,
-            10 => NamedColor::BrightGreen,
-            11 => NamedColor::BrightYellow,
-            12 => NamedColor::BrightBlue,
-            13 => NamedColor::BrightMagenta,
-            14 => NamedColor::BrightCyan,
-            15 => NamedColor::BrightWhite,
-            _ => NamedColor::White,
-        });
+        return theme.ansi.color(idx);
     }
 
     // 216-color cube (16-231)
@@ -1087,5 +1097,147 @@ mod tests {
             wrapped_str.contains("multi"),
             "Should preserve multi-line text"
         );
+    }
+
+    #[test]
+    fn test_named_and_indexed_colors_follow_theme_presets() {
+        use alacritty_terminal::vte::ansi::{Color, NamedColor};
+
+        let presets = [
+            ThemeProfile::builtin("omarchy-ice").unwrap(),
+            ThemeProfile::builtin("obsidian-smoke").unwrap(),
+            ThemeProfile::builtin("amber-hud").unwrap(),
+            ThemeProfile::builtin("high-contrast").unwrap(),
+        ];
+
+        let named_16 = [
+            NamedColor::Black,
+            NamedColor::Red,
+            NamedColor::Green,
+            NamedColor::Yellow,
+            NamedColor::Blue,
+            NamedColor::Magenta,
+            NamedColor::Cyan,
+            NamedColor::White,
+            NamedColor::BrightBlack,
+            NamedColor::BrightRed,
+            NamedColor::BrightGreen,
+            NamedColor::BrightYellow,
+            NamedColor::BrightBlue,
+            NamedColor::BrightMagenta,
+            NamedColor::BrightCyan,
+            NamedColor::BrightWhite,
+        ];
+
+        for theme in &presets {
+            for (idx, named) in named_16.iter().enumerate() {
+                let expected = theme.ansi.color(idx as u8);
+                assert_eq!(
+                    resolve_color_with_theme(Color::Named(*named), theme),
+                    expected,
+                    "NamedColor::{:?} mismatch for theme {}",
+                    named,
+                    theme.name
+                );
+                assert_eq!(
+                    resolve_color_with_theme(Color::Indexed(idx as u8), theme),
+                    expected,
+                    "Indexed({}) mismatch for theme {}",
+                    idx,
+                    theme.name
+                );
+            }
+
+            assert_eq!(
+                resolve_color_with_theme(Color::Named(NamedColor::Foreground), theme),
+                theme.ui.foreground
+            );
+            assert_eq!(
+                resolve_color_with_theme(Color::Named(NamedColor::BrightForeground), theme),
+                theme.ui.foreground
+            );
+            assert_eq!(
+                resolve_color_with_theme(Color::Named(NamedColor::Background), theme),
+                theme.ui.background
+            );
+            assert_eq!(
+                resolve_color_with_theme(Color::Named(NamedColor::DimRed), theme),
+                dim_rgb(theme.ansi.red)
+            );
+        }
+
+        // Switching themes must actually change the resolved ANSI & UI colors
+        let red_ice = resolve_color_with_theme(Color::Named(NamedColor::Red), &presets[0]);
+        let red_amber = resolve_color_with_theme(Color::Named(NamedColor::Red), &presets[2]);
+        let red_hc = resolve_color_with_theme(Color::Named(NamedColor::Red), &presets[3]);
+        assert_ne!(red_ice, red_amber);
+        assert_ne!(red_amber, red_hc);
+
+        let idx4_ice = resolve_color_with_theme(Color::Indexed(4), &presets[0]);
+        let idx4_smoke = resolve_color_with_theme(Color::Indexed(4), &presets[1]);
+        assert_ne!(idx4_ice, idx4_smoke);
+
+        // Extended 216-color cube and grayscale ramp remain theme-independent
+        assert_eq!(
+            resolve_color_with_theme(Color::Indexed(196), &presets[0]),
+            (255, 0, 0)
+        );
+        assert_eq!(
+            resolve_color_with_theme(Color::Indexed(196), &presets[2]),
+            (255, 0, 0)
+        );
+        assert_eq!(
+            resolve_color_with_theme(Color::Indexed(244), &presets[1]),
+            (128, 128, 128)
+        );
+    }
+
+    #[test]
+    fn test_truecolor_spec_preserved_bit_for_bit_across_all_themes() {
+        use alacritty_terminal::vte::ansi::{Color, Rgb};
+
+        let truecolor = Color::Spec(Rgb {
+            r: 12,
+            g: 234,
+            b: 56,
+        });
+        for name in [
+            "omarchy-ice",
+            "obsidian-smoke",
+            "amber-hud",
+            "high-contrast",
+        ] {
+            let theme = ThemeProfile::builtin(name).unwrap();
+            assert_eq!(
+                resolve_color_with_theme(truecolor, &theme),
+                (12, 234, 56),
+                "24-bit Truecolor must be preserved bit-for-bit under theme {}",
+                name
+            );
+        }
+    }
+
+    #[test]
+    fn test_inverse_flag_swaps_themed_fg_and_bg() {
+        use alacritty_terminal::vte::ansi::{Color, NamedColor};
+
+        let amber = ThemeProfile::builtin("amber-hud").unwrap();
+        let (normal_fg, normal_bg) = resolve_cell_colors_with_theme(
+            Color::Named(NamedColor::Foreground),
+            Color::Named(NamedColor::Background),
+            Flags::empty(),
+            &amber,
+        );
+        assert_eq!(normal_fg, amber.ui.foreground);
+        assert_eq!(normal_bg, amber.ui.background);
+
+        let (inv_fg, inv_bg) = resolve_cell_colors_with_theme(
+            Color::Named(NamedColor::Foreground),
+            Color::Named(NamedColor::Background),
+            Flags::INVERSE,
+            &amber,
+        );
+        assert_eq!(inv_fg, amber.ui.background);
+        assert_eq!(inv_bg, amber.ui.foreground);
     }
 }

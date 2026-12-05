@@ -2,6 +2,19 @@
 
 All notable changes to PRISM Terminal are documented in this file.
 
+## [0.4.0] - 2026-12-05 — Personal Glass Profiles
+
+### Added
+- **Theme Engine & Presets**: 4 built-in glass presets (`obsidian-prism`, `arctic-crystal`, `tokyo-midnight`, `solarized-amber`) plus custom `themes/*.toml` profiles with `base` inheritance
+- **16-Color ANSI Palette & Typography**: Customizable 16-color ANSI palette (preserving 24-bit Truecolor), `font_family`, and `line_height`
+- **Glass FX & Accessibility**: Expanded 224-byte `GlassUniforms` and `bevel_glass.wgsl` glass FX controls, `window_opacity` surface alpha, plus `reduced_motion` and `reduced_transparency` accessibility toggles
+- **Glass Settings Panel (`Ctrl+,`)**: Interactive glass Settings Panel (accessible via `Ctrl+,` or HUD pill) with live sliders, `Ctrl+Shift+P` preset cycling, and Save Custom / Export / Import / Reset actions
+- **5-Language Settings i18n**: Full localization of the Settings Panel and theme controls across `en`, `pl`, `de`, `es`, and `fr`
+- **CLI**: `--theme <name>` flag to launch with a specific preset or custom theme
+
+### Changed
+- Migrated configuration to `serde` / `toml` with full backward compatibility for `v0.3.x` `config.toml` files
+
 ## [0.3.2] - 2026-12-05
 
 ### Added

@@ -1,6 +1,6 @@
 [package]
 name = "prism-term"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2021"
 license = "MIT"
 description = "Native 3D beveled-glass terminal emulator for Linux/Wayland/Hyprland — Rust, Vulkan (wgpu), 4 live views, i18n, and Multi-Touch."

@@ -7,7 +7,7 @@
 **Native 3D beveled-glass terminal in Rust & Vulkan** — because flat tabs are so 2005 and your GPU deserves more than idling at 2% while you run `git status`.
 
 [![CI](https://img.shields.io/github/actions/workflow/status/jarohull-ai/prism-term/ci.yml?branch=main&style=flat-square&label=CI&logo=githubactions&logoColor=white)](https://github.com/jarohull-ai/prism-term/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/Release-v0.3.1-00c896?style=flat-square&logo=github&logoColor=white)](https://github.com/jarohull-ai/prism-term/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v0.3.2-00c896?style=flat-square&logo=github&logoColor=white)](https://github.com/jarohull-ai/prism-term/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-00c896?style=flat-square)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-stable-f97316?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Vulkan](https://img.shields.io/badge/Vulkan-wgpu%200.19-0ea5e9?style=flat-square&logo=vulkan&logoColor=white)](https://wgpu.rs/)
@@ -26,7 +26,7 @@
 40 seconds of unedited Vulkan glass — Orbit 3D carousel rotation, real Fresnel edge glints, and razor-sharp focus snapping:
 
 <div align="center">
-  <a href="https://github.com/jarohull-ai/prism-term/releases/download/v0.3.1/demo-prism-term.mp4">
+  <a href="https://github.com/jarohull-ai/prism-term/releases/download/v0.3.2/demo-prism-term.mp4">
     <img src="docs/demo-preview.webp" width="840" alt="PRISM Terminal 3D Vulkan Glass Live Demo" />
   </a>
   <br />
@@ -108,12 +108,12 @@ Pick your poison — all three roads lead to the same glass:
 
 #### 1. Prebuilt Linux x86_64 binary (fastest)
 
-Grab `prism-term-v0.3.1-linux-x86_64.tar.gz` and `SHA256SUMS.txt` from [Releases](https://github.com/jarohull-ai/prism-term/releases/latest):
+Grab `prism-term-v0.3.2-linux-x86_64.tar.gz` and `SHA256SUMS.txt` from [Releases](https://github.com/jarohull-ai/prism-term/releases/latest):
 
 ```bash
 sha256sum -c SHA256SUMS.txt
-tar xzf prism-term-v0.3.1-linux-x86_64.tar.gz
-cd prism-term-v0.3.1-linux-x86_64
+tar xzf prism-term-v0.3.2-linux-x86_64.tar.gz
+cd prism-term-v0.3.2-linux-x86_64
 ./prism-term
 ```
 

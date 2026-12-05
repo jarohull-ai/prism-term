@@ -8,10 +8,13 @@
 //! Stage 2 will wire these into Pass 1, Pass 2, and main.rs.
 
 pub mod config;
+pub mod hud;
 pub mod i18n;
 pub mod layout;
 pub mod mesh;
+pub mod panel_cache;
 pub mod panel_pass;
+pub mod picking;
 pub mod pty;
 pub mod scene_pass;
 pub mod selection;

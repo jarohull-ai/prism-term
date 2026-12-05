@@ -3,12 +3,12 @@
 # Build and install locally from this directory with:
 #   makepkg -si
 #
-# The checksum below pins the tagged v0.3.1 source tarball. After bumping pkgver, run
-# 'updpkgsums' to refresh it, then regenerate .SRCINFO with
-# 'makepkg --printsrcinfo > .SRCINFO'.
+# The checksum below is temporarily set to 'SKIP' until tag v0.3.2 is pushed;
+# pin the real v0.3.2.tar.gz SHA-256 right after tagging (e.g. via 'updpkgsums'),
+# then regenerate .SRCINFO with 'makepkg --printsrcinfo > .SRCINFO'.
 
 pkgname=prism-term
-pkgver=0.3.1
+pkgver=0.3.2
 pkgrel=1
 pkgdesc="Native 3D beveled-glass terminal emulator for Linux, Wayland, and Hyprland (Rust + Vulkan)"
 arch=('x86_64')
@@ -19,7 +19,8 @@ makedepends=('cargo')
 optdepends=('wl-clipboard: Wayland clipboard integration (wl-copy and wl-paste)'
             'xdg-utils: open URLs with Ctrl+Click (xdg-open)')
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
-sha256sums=('11208d7e9644084d0d2acd4dc2f72b22997b2f9d266f0ceace3d8f5419a1452a')
+# Temporary SKIP until tag v0.3.2 is pushed and the real v0.3.2.tar.gz SHA-256 is pinned
+sha256sums=('SKIP')
 
 prepare() {
   cd "${pkgname}-${pkgver}"

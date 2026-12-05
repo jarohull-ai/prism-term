@@ -2,6 +2,17 @@
 
 All notable changes to PRISM Terminal are documented in this file.
 
+## [0.3.2] - 2026-12-05
+
+### Added
+- Automated 2-pass Vulkan GPU testing on Mesa Lavapipe in both CI and Release workflows, with accurate `wgpu::DeviceType` hardware vs. software adapter classification
+- Git worktree and submodule branch detection (`gitdir:` file indirection) in workspace/PTY path tracking
+- Pinned `packaging/PKGBUILD` source tarball checksum workflow and `makepkg` build-artifact `.gitignore` rules
+
+### Changed
+- Modularized the codebase by splitting `main.rs`, `scene_pass.rs`, and `panel_pass.rs` into focused submodules with zero behavior change
+- Hardened `config.toml` parsing and atomic persistence (`temp` write + rename) against partial writes and malformed inputs
+
 ## [0.3.1] - 2026-12-05
 
 ### Added

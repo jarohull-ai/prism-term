@@ -142,18 +142,23 @@ fn test_gpu_2pass_offscreen_render() {
         compatible_surface: None,
         force_fallback_adapter: false,
     }));
-    let (adapter, adapter_kind) = if let Some(adapter) = hardware {
-        (adapter, "hardware")
+    let adapter = if let Some(adapter) = hardware {
+        adapter
     } else {
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::LowPower,
             compatible_surface: None,
             force_fallback_adapter: true,
         }))
         .expect(
             "A hardware GPU or software Vulkan ICD (Mesa Lavapipe) is required for the GPU 2-pass test",
-        );
-        (adapter, "software fallback")
+        )
+    };
+    let adapter_kind = match adapter.get_info().device_type {
+        wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu => "hardware",
+        wgpu::DeviceType::Cpu => "software",
+        wgpu::DeviceType::VirtualGpu => "virtual",
+        wgpu::DeviceType::Other => "other",
     };
 
     eprintln!(

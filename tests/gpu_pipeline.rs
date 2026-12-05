@@ -8,8 +8,8 @@ use prism_term::{
     accent_rgb_f32, compute_terminal_grid, compute_terminal_grid_with_line_height,
     context_menu_rect, pick_context_menu_item, rgb_u8_to_f32, ContextMenuAction, ContextMenuView,
     GridPoint, HudAction, HudInfo, Lang, LayoutEngine, PanelDrawItem, PanelHeaderInfo,
-    PanelOverlay, PanelRenderer, PanelThemeStyle, ScenePass, SearchBarView, TerminalCell,
-    TerminalSnapshot, TextSelection, ThemeProfile, ViewMode,
+    PanelOverlay, PanelRenderer, PanelThemeStyle, ScenePass, SearchBarView, SettingsPanelView,
+    TerminalCell, TerminalSnapshot, TextSelection, ThemeProfile, ViewMode, BUILTIN_THEME_NAMES,
 };
 use std::path::PathBuf;
 
@@ -357,6 +357,7 @@ fn test_gpu_2pass_offscreen_render() {
             false,
             None,
             None,
+            None,
         )
         .expect("Pass 2 Orbit3D render_scene should succeed");
 
@@ -516,10 +517,10 @@ fn test_gpu_2pass_offscreen_render() {
     // Resize ScenePass and converge Focus layout for 1280x720
     scene_pass.resize(&device, &queue, FOCUS_W, FOCUS_H);
 
-    // Verify all 8 localized HUD pills are clickable and non-overlapping across Lang::De and Lang::Pl
-    for lang in [Lang::En, Lang::De, Lang::Pl] {
+    // Verify all 9 localized HUD pills are clickable and non-overlapping across all 5 languages at 1280x720
+    for lang in [Lang::En, Lang::Pl, Lang::De, Lang::Es, Lang::Fr] {
         let hud_buttons = ScenePass::hud_buttons_for_viewport(FOCUS_W, FOCUS_H, lang);
-        assert_eq!(hud_buttons.len(), 8);
+        assert_eq!(hud_buttons.len(), 9);
         for pair in hud_buttons.windows(2) {
             assert!(
                 pair[0].x + pair[0].w < pair[1].x,
@@ -550,6 +551,14 @@ fn test_gpu_2pass_offscreen_render() {
                 hud_buttons[7].y + hud_buttons[7].h * 0.5,
             ),
             Some(HudAction::ToggleHelp)
+        );
+        assert_eq!(
+            scene_pass.pick_hud_button(
+                lang,
+                hud_buttons[8].x + hud_buttons[8].w * 0.5,
+                hud_buttons[8].y + hud_buttons[8].h * 0.5,
+            ),
+            Some(HudAction::ToggleSettings)
         );
     }
 
@@ -640,6 +649,7 @@ fn test_gpu_2pass_offscreen_render() {
             true,
             Some(&ctx_menu),
             Some(&search_bar),
+            None,
         )
         .expect("Pass 2 Focus + i18n HUD + Help + Context Menu + Search Bar should succeed");
 
@@ -760,6 +770,7 @@ fn test_gpu_2pass_offscreen_render() {
             false,
             None,
             None,
+            None,
         )
         .expect("Pass 2 amber-hud Orbit3D render_scene should succeed");
 
@@ -849,6 +860,7 @@ fn test_gpu_2pass_offscreen_render() {
             false,
             None,
             None,
+            None,
         )
         .expect("Pass 2 high-contrast Orbit3D render_scene should succeed");
 
@@ -870,6 +882,193 @@ fn test_gpu_2pass_offscreen_render() {
     assert_ne!(
         hc_hash, amber_hash,
         "high-contrast frame must produce distinct pixels from amber-hud"
+    );
+
+    // === Part 4: SettingsPanelView Vulkan GPU Render (1280x720, obsidian-smoke, Lang::Pl & Lang::De) ===
+    scene_pass.resize(&device, &queue, FOCUS_W, FOCUS_H);
+    layout.set_viewport_size(FOCUS_W, FOCUS_H);
+    layout.view_mode = ViewMode::Orbit3D;
+    layout.update_targets(3, 0);
+    for _ in 0..180 {
+        if !layout.step(0.016) {
+            break;
+        }
+    }
+    layout.apply_front_snap(0);
+
+    let obs_theme = ThemeProfile::builtin("obsidian-smoke").expect("obsidian-smoke preset");
+    let obs_accent = rgb_u8_to_f32(obs_theme.ui.glass_accent);
+    for (idx, cache) in caches.iter_mut().enumerate() {
+        let snapshot = make_test_snapshot(labels[idx], (400 + idx) as u64);
+        let header = PanelHeaderInfo {
+            display_label: labels[idx],
+            git_branch: Some("main"),
+            tab_titles: &tab_titles,
+            active_tab: 0,
+            accent_rgb: obs_accent,
+        };
+        panel_renderer
+            .render_if_dirty(
+                &device,
+                &queue,
+                cache,
+                &snapshot,
+                &header,
+                &empty_overlay,
+                &obs_theme,
+                obs_theme.glass.glass_density,
+                15.0,
+                Some("DejaVu Sans Mono"),
+                1.33,
+                obs_theme.glass.window_opacity,
+                obs_theme.glass.reduced_transparency,
+                idx == 0,
+            )
+            .expect("Pass 1 obsidian-smoke render should succeed");
+    }
+
+    let obs_draw_items: Vec<PanelDrawItem<'_>> = caches
+        .iter()
+        .enumerate()
+        .map(|(idx, cache)| PanelDrawItem {
+            transform: layout.transforms[idx],
+            bind_group: &cache.bind_group,
+            is_active: idx == 0,
+        })
+        .collect();
+
+    let obs_hud_base = HudInfo {
+        view_mode: ViewMode::Orbit3D,
+        active_path: env!("CARGO_MANIFEST_DIR"),
+        git_branch: Some("main"),
+        glass_density: obs_theme.glass.glass_density,
+        font_size: 15.0,
+        accent_rgb: obs_accent,
+        toast: None,
+        lang: Lang::Pl,
+    };
+    scene_pass
+        .render_scene(
+            &device,
+            &queue,
+            &focus_target_view,
+            &obs_draw_items,
+            &obs_theme,
+            obs_theme.glass.window_opacity,
+            obs_theme.glass.reduced_transparency,
+            &obs_hud_base,
+            1.5,
+            false,
+            None,
+            None,
+            None,
+        )
+        .expect("Pass 2 obsidian-smoke baseline 1280x720 render_scene should succeed");
+    let (_, _, obs_base_hash) =
+        readback_pixel_stats(&device, &queue, &focus_target_tex, FOCUS_W, FOCUS_H);
+
+    let available_themes: Vec<String> = BUILTIN_THEME_NAMES.iter().map(|s| s.to_string()).collect();
+
+    // 4A. Render SettingsPanelView open with obsidian-smoke in Lang::Pl
+    let settings_pl = SettingsPanelView {
+        theme: &obs_theme,
+        available_themes: &available_themes,
+        font_family: Some("DejaVu Sans Mono"),
+        font_size: 15.0,
+        line_height: 1.33,
+        glass_density: obs_theme.glass.glass_density,
+        window_opacity: obs_theme.glass.window_opacity,
+        reduced_motion: obs_theme.glass.reduced_motion,
+        reduced_transparency: obs_theme.glass.reduced_transparency,
+        lang: Lang::Pl,
+        cursor_pos: Some((640.0, 360.0)),
+    };
+    scene_pass
+        .render_scene(
+            &device,
+            &queue,
+            &focus_target_view,
+            &obs_draw_items,
+            &obs_theme,
+            obs_theme.glass.window_opacity,
+            obs_theme.glass.reduced_transparency,
+            &obs_hud_base,
+            1.5,
+            false,
+            None,
+            None,
+            Some(&settings_pl),
+        )
+        .expect(
+            "Pass 2 SettingsPanelView (obsidian-smoke, Lang::Pl) 1280x720 render should succeed",
+        );
+    let (pl_non_zero, pl_bright, pl_hash) =
+        readback_pixel_stats(&device, &queue, &focus_target_tex, FOCUS_W, FOCUS_H);
+    eprintln!(
+        "[test_gpu_2pass_offscreen_render] SettingsPanel (obsidian-smoke, Lang::Pl) 1280x720 PASS: non_zero={}/{}, bright={}, hash=0x{:016x}",
+        pl_non_zero,
+        FOCUS_W * FOCUS_H,
+        pl_bright,
+        pl_hash
+    );
+    assert!(
+        pl_non_zero > 500_000,
+        "Expected >500,000 non-zero pixels with SettingsPanelView (Lang::Pl) at 1280x720, got {}",
+        pl_non_zero
+    );
+    assert!(pl_bright > 1_000);
+    assert_ne!(
+        pl_hash, obs_base_hash,
+        "SettingsPanelView (Lang::Pl) must alter rendered pixels vs closed state"
+    );
+
+    // 4B. Render SettingsPanelView open with obsidian-smoke in Lang::De
+    let obs_hud_de = HudInfo {
+        lang: Lang::De,
+        ..obs_hud_base
+    };
+    let settings_de = SettingsPanelView {
+        lang: Lang::De,
+        ..settings_pl
+    };
+    scene_pass
+        .render_scene(
+            &device,
+            &queue,
+            &focus_target_view,
+            &obs_draw_items,
+            &obs_theme,
+            obs_theme.glass.window_opacity,
+            obs_theme.glass.reduced_transparency,
+            &obs_hud_de,
+            1.5,
+            false,
+            None,
+            None,
+            Some(&settings_de),
+        )
+        .expect(
+            "Pass 2 SettingsPanelView (obsidian-smoke, Lang::De) 1280x720 render should succeed",
+        );
+    let (de_non_zero, de_bright, de_hash) =
+        readback_pixel_stats(&device, &queue, &focus_target_tex, FOCUS_W, FOCUS_H);
+    eprintln!(
+        "[test_gpu_2pass_offscreen_render] SettingsPanel (obsidian-smoke, Lang::De) 1280x720 PASS: non_zero={}/{}, bright={}, hash=0x{:016x}",
+        de_non_zero,
+        FOCUS_W * FOCUS_H,
+        de_bright,
+        de_hash
+    );
+    assert!(
+        de_non_zero > 500_000,
+        "Expected >500,000 non-zero pixels with SettingsPanelView (Lang::De) at 1280x720, got {}",
+        de_non_zero
+    );
+    assert!(de_bright > 1_000);
+    assert_ne!(de_hash, obs_base_hash);
+    assert_ne!(
+        de_hash, pl_hash,
+        "SettingsPanelView in Lang::De must produce distinct glyph pixels from Lang::Pl"
     );
 
     let validation_err = pollster::block_on(device.pop_error_scope());

@@ -7,6 +7,7 @@ use crate::i18n::Lang;
 use crate::layout::{PanelTransform, ViewMode, FOCUS_CAMERA_Z, SCENE_VFOV_DEG};
 use crate::mesh::{build_beveled_slab, Vertex};
 use crate::panel_pass::QuadVertex;
+use crate::settings_panel::SettingsPanelView;
 use crate::theme::{rgb_u8_to_f32, ColorSchemeMode, ThemeProfile};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
@@ -451,7 +452,7 @@ impl ScenePass {
         self.build_camera_for_mode(ViewMode::Orbit3D).0
     }
 
-    /// Compute layout rectangles for all 8 localized clickable bottom HUD pill buttons.
+    /// Compute layout rectangles for all 9 localized clickable bottom HUD pill buttons.
     pub fn hud_buttons_for_viewport(
         viewport_w: u32,
         viewport_h: u32,
@@ -489,8 +490,8 @@ impl ScenePass {
     }
 
     /// Render the complete Pass 2 frame (all 3D glass panels sorted back-to-front + clickable bottom
-    /// HUD pills + optional search bar + optional centered shortcuts help modal + optional context menu)
-    /// into `target_view` and submit to `queue`.
+    /// HUD pills + optional search bar + optional centered shortcuts help modal + optional settings panel
+    /// + optional context menu) into `target_view` and submit to `queue`.
     #[allow(clippy::too_many_arguments)]
     pub fn render_scene(
         &mut self,
@@ -506,6 +507,7 @@ impl ScenePass {
         show_help: bool,
         context_menu: Option<&ContextMenuView>,
         search_bar: Option<&SearchBarView<'_>>,
+        settings_panel: Option<&SettingsPanelView<'_>>,
     ) -> Result<(), String> {
         // Grow dynamic uniform buffer if workspace has more panels than current capacity
         if panels.len() > self.uniform_capacity {
@@ -560,7 +562,7 @@ impl ScenePass {
             );
         }
 
-        // Prepare 2D screen-space overlay quads & text (Help modal, Search bar, bottom HUD bar + 8 pills, Context menu)
+        // Prepare 2D screen-space overlay quads & text (Help modal, Search bar, Settings panel, bottom HUD bar + 9 pills, Context menu)
         let hud_quad_count = crate::hud::prepare_hud_overlay(
             device,
             queue,
@@ -580,6 +582,7 @@ impl ScenePass {
             show_help,
             context_menu,
             search_bar,
+            settings_panel,
         )?;
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {

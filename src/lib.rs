@@ -18,6 +18,7 @@ pub mod picking;
 pub mod pty;
 pub mod scene_pass;
 pub mod selection;
+pub mod settings_panel;
 pub mod theme;
 pub mod touch;
 pub mod workspace;
@@ -33,14 +34,19 @@ pub use panel_pass::{
 };
 pub use pty::{SearchMatch, TerminalCell, TerminalSession, TerminalSnapshot};
 pub use scene_pass::{
-    context_menu_rect, panel_model_matrix, pick_context_menu_index, pick_context_menu_item,
-    pick_panel, pick_panel_uv, pick_tab_index, pick_tab_index_for_size, ContextMenuAction,
-    ContextMenuView, GlassUniforms, HudAction, HudButton, HudInfo, PanelDrawItem, ScenePass,
-    SearchBarView,
+    context_menu_rect, hud_buttons_for_viewport, panel_model_matrix, pick_context_menu_index,
+    pick_context_menu_item, pick_hud_button_in_viewport, pick_panel, pick_panel_uv, pick_tab_index,
+    pick_tab_index_for_size, ContextMenuAction, ContextMenuView, GlassUniforms, HudAction,
+    HudButton, HudInfo, PanelDrawItem, ScenePass, SearchBarView,
 };
 pub use selection::{
     extract_selected_text, select_line_at, select_word_at, shell_quote_path, url_at_cell,
     uv_to_cell, CellMetrics, GridPoint, TextSelection,
+};
+pub use settings_panel::{
+    append_settings_panel_overlay, discover_monospace_fonts, font_family_options,
+    is_point_in_settings_panel, pick_settings_action, pick_settings_slider_drag,
+    settings_panel_rect, SettingsAction, SettingsPanelView,
 };
 pub use theme::{
     accent_rgb_f32, accent_rgb_u8, default_themes_dir, format_hex_rgb, hex_to_rgb_f32,

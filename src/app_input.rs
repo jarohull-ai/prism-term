@@ -8,14 +8,15 @@ use log::info;
 use prism_term::panel_pass::{PANEL_TEX_HEIGHT, PANEL_TEX_WIDTH, TAB_BAR_HEIGHT};
 use prism_term::scene_pass::{HUD_BAR_HEIGHT, HUD_BOTTOM_MARGIN};
 use prism_term::{
-    pick_context_menu_index, pick_context_menu_item, pick_tab_index_for_size, select_line_at,
-    select_word_at, tr, url_at_cell, uv_to_cell, ContextMenuView, GridPoint, TextKey,
-    TextSelection, TouchGesture, ViewMode,
+    is_point_in_settings_panel, pick_context_menu_index, pick_context_menu_item,
+    pick_hud_button_in_viewport, pick_settings_action, pick_settings_slider_drag,
+    pick_tab_index_for_size, select_line_at, select_word_at, settings_panel_rect, tr, url_at_cell,
+    uv_to_cell, ContextMenuView, GridPoint, TextKey, TextSelection, TouchGesture, ViewMode,
 };
 use std::time::Instant;
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, Touch, TouchPhase};
 use winit::event_loop::ActiveEventLoop;
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::keyboard::{Key, KeyCode, PhysicalKey};
 
 struct TabBarHitInfo {
     tex_w: u32,
@@ -37,7 +38,22 @@ impl PrismTerminalApp {
 
         // Intercept keyboard input while glass search bar is open
         if self.search_open {
+            if ctrl && !alt && matches!(event.physical_key, PhysicalKey::Code(KeyCode::Comma)) {
+                self.close_search();
+                self.toggle_settings();
+                return;
+            }
             self.on_search_keyboard_event(event, ctrl, alt, shift);
+            return;
+        }
+
+        // Ctrl+, toggles Personal Glass Profiles settings panel
+        if ctrl
+            && !alt
+            && (matches!(event.physical_key, PhysicalKey::Code(KeyCode::Comma))
+                || matches!(&event.logical_key, Key::Character(s) if s.as_str() == ","))
+        {
+            self.toggle_settings();
             return;
         }
 
@@ -47,6 +63,12 @@ impl PrismTerminalApp {
         {
             self.context_menu = None;
             self.needs_redraw = true;
+            return;
+        }
+
+        // Close settings panel on Escape
+        if self.show_settings && matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape)) {
+            self.close_settings();
             return;
         }
 
@@ -69,11 +91,19 @@ impl PrismTerminalApp {
             }
             PhysicalKey::Code(KeyCode::F12) => {
                 self.show_help = !self.show_help;
+                if self.show_help {
+                    self.show_settings = false;
+                    self.dragging_settings_slider = false;
+                }
                 self.needs_redraw = true;
                 return;
             }
             PhysicalKey::Code(KeyCode::KeyH) if ctrl && shift => {
                 self.show_help = !self.show_help;
+                if self.show_help {
+                    self.show_settings = false;
+                    self.dragging_settings_slider = false;
+                }
                 self.needs_redraw = true;
                 return;
             }
@@ -214,6 +244,10 @@ impl PrismTerminalApp {
             _ => {}
         }
 
+        if self.show_settings {
+            return;
+        }
+
         // Forward VT/ANSI/UTF-8 bytes to active PTY
         if let Some(bytes) = key_event_to_vt_bytes(event, ctrl, alt, shift) {
             self.selection = None;
@@ -291,23 +325,24 @@ impl PrismTerminalApp {
         uv_to_cell(px, py, tex_w, tex_h, metrics, cols, rows)
     }
 
+    pub(crate) fn viewport_dimensions(&self) -> (u32, u32) {
+        self.gpu
+            .as_ref()
+            .map(|gpu| (gpu.config.width, gpu.config.height))
+            .unwrap_or((1280, 720))
+    }
+
     fn try_consume_overlay_pointer(
         &mut self,
         pos: (f32, f32),
+        allow_slider_drag: bool,
         event_loop: &ActiveEventLoop,
     ) -> bool {
+        let (vw, vh) = self.viewport_dimensions();
+
         // 1. Context menu item if open (else close menu)
         if let Some(menu) = self.context_menu.take() {
-            let action = self.gpu.as_ref().and_then(|gpu| {
-                pick_context_menu_item(
-                    &menu,
-                    gpu.config.width,
-                    gpu.config.height,
-                    self.lang,
-                    pos.0,
-                    pos.1,
-                )
-            });
+            let action = pick_context_menu_item(&menu, vw, vh, self.lang, pos.0, pos.1);
             self.needs_redraw = true;
             if let Some(act) = action {
                 self.handle_context_menu_action(act, event_loop);
@@ -316,16 +351,39 @@ impl PrismTerminalApp {
         }
 
         // 2. HUD button
-        if let Some(action) = self
-            .gpu
-            .as_ref()
-            .and_then(|gpu| gpu.scene_pass.pick_hud_button(self.lang, pos.0, pos.1))
-        {
+        if let Some(action) = pick_hud_button_in_viewport(vw, vh, self.lang, pos.0, pos.1) {
             self.handle_hud_action(action);
             return true;
         }
 
-        // 3. Help modal outside click
+        // 3. Settings panel controls or outside click
+        if self.show_settings {
+            if !is_point_in_settings_panel(vw, vh, pos.0, pos.1) {
+                self.close_settings();
+                return true;
+            }
+            let (px, _, pw, _) = settings_panel_rect(vw, vh);
+            let inner_w = (pw - 36.0).max(200.0);
+            let label_w = (inner_w * 0.30).clamp(130.0, 196.0);
+            let track_start_x = px + 18.0 + label_w + 40.0;
+            let track_end_x = (px + pw - 18.0 - 94.0).max(track_start_x + 80.0);
+            let (action, hit_slider_track) = {
+                let view = self.settings_panel_view();
+                let act = pick_settings_action(&view, vw, vh, pos.0, pos.1);
+                let on_track = allow_slider_drag
+                    && pos.0 >= track_start_x
+                    && pos.0 <= track_end_x
+                    && pick_settings_slider_drag(&view, vw, vh, pos.0, pos.1).is_some();
+                (act, on_track)
+            };
+            self.dragging_settings_slider = hit_slider_track;
+            if let Some(act) = action {
+                self.apply_settings_action(act);
+            }
+            return true;
+        }
+
+        // 4. Help modal outside click
         if self.show_help {
             let inside_modal = self.gpu.as_ref().is_some_and(|gpu| {
                 gpu.scene_pass
@@ -393,7 +451,7 @@ impl PrismTerminalApp {
         is_double: bool,
         event_loop: &ActiveEventLoop,
     ) {
-        if self.try_consume_overlay_pointer(pos, event_loop) {
+        if self.try_consume_overlay_pointer(pos, false, event_loop) {
             return;
         }
 
@@ -425,24 +483,35 @@ impl PrismTerminalApp {
         let now = Instant::now();
         match button {
             MouseButton::Middle if state == ElementState::Pressed => {
-                self.context_menu = None;
-                self.handle_paste_from_clipboard(true);
+                if !self.show_settings {
+                    self.context_menu = None;
+                    self.handle_paste_from_clipboard(true);
+                }
             }
             MouseButton::Right => {
-                self.on_right_mouse_button(pos, state);
+                if !self.show_settings {
+                    self.on_right_mouse_button(pos, state);
+                }
             }
             MouseButton::Left if state == ElementState::Pressed => {
                 self.on_left_mouse_press(pos, now, event_loop);
             }
-            MouseButton::Left if state == ElementState::Released && self.lmb_dragging_selection => {
-                self.lmb_dragging_selection = false;
-                if let Some(ref mut sel) = self.selection {
-                    sel.dragging = false;
-                    if sel.anchor == sel.head {
-                        self.selection = None;
-                    }
+            MouseButton::Left if state == ElementState::Released => {
+                if self.dragging_settings_slider {
+                    self.dragging_settings_slider = false;
+                    self.save_config();
+                    self.needs_redraw = true;
                 }
-                self.needs_redraw = true;
+                if self.lmb_dragging_selection {
+                    self.lmb_dragging_selection = false;
+                    if let Some(ref mut sel) = self.selection {
+                        sel.dragging = false;
+                        if sel.anchor == sel.head {
+                            self.selection = None;
+                        }
+                    }
+                    self.needs_redraw = true;
+                }
             }
             _ => {}
         }
@@ -492,7 +561,7 @@ impl PrismTerminalApp {
     }
 
     fn on_left_mouse_press(&mut self, pos: (f32, f32), now: Instant, event_loop: &ActiveEventLoop) {
-        if self.try_consume_overlay_pointer(pos, event_loop) {
+        if self.try_consume_overlay_pointer(pos, true, event_loop) {
             return;
         }
 
@@ -591,6 +660,23 @@ impl PrismTerminalApp {
     pub(crate) fn on_mouse_move(&mut self, position: (f32, f32)) {
         self.cursor_pos = position;
 
+        // Live slider dragging & hover highlights inside the Personal Glass Profiles settings panel
+        if self.show_settings {
+            if self.dragging_settings_slider {
+                let (vw, vh) = self.viewport_dimensions();
+                let drag_action = {
+                    let view = self.settings_panel_view();
+                    pick_settings_slider_drag(&view, vw, vh, position.0, position.1)
+                };
+                if let Some(act) = drag_action {
+                    self.apply_settings_action(act);
+                }
+            } else {
+                self.needs_redraw = true;
+            }
+            return;
+        }
+
         // Update hovered item in glass context menu
         if let Some(ref mut menu) = self.context_menu {
             if let Some(gpu) = self.gpu.as_ref() {
@@ -659,6 +745,9 @@ impl PrismTerminalApp {
     }
 
     pub(crate) fn on_scroll(&mut self, delta: MouseScrollDelta) {
+        if self.show_settings {
+            return;
+        }
         let dy = match delta {
             MouseScrollDelta::LineDelta(_, y) => y,
             MouseScrollDelta::PixelDelta(p) => (p.y as f32) / 18.0,

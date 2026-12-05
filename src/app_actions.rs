@@ -4,10 +4,13 @@
 use crate::input::{copy_text_to_clipboard, paste_text_from_clipboard};
 use crate::PrismTerminalApp;
 use log::{error, info, warn};
+use prism_term::panel_pass::{PANEL_TEX_HEIGHT, PANEL_TEX_WIDTH};
 use prism_term::{
-    accent_rgb_f32, default_themes_dir, extract_selected_text, list_available_themes,
-    resolve_theme, rgb_u8_to_f32, tr, ContextMenuAction, HudAction, LayoutEngine, PrismConfig,
-    TerminalCell, TerminalSession, TerminalSnapshot, TextKey, ViewMode,
+    accent_rgb_f32, compute_terminal_grid_with_line_height, default_themes_dir,
+    discover_monospace_fonts, extract_selected_text, font_family_options, list_available_themes,
+    parse_theme_toml, resolve_theme, rgb_u8_to_f32, save_theme_to_path, tr, ContextMenuAction,
+    HudAction, LayoutEngine, PrismConfig, SettingsAction, SettingsPanelView, TerminalCell,
+    TerminalSession, TerminalSnapshot, TextKey, ThemeProfile, ViewMode,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -632,9 +635,327 @@ impl PrismTerminalApp {
             HudAction::CycleLanguage => self.cycle_language(),
             HudAction::ToggleHelp => {
                 self.show_help = !self.show_help;
+                if self.show_help {
+                    self.show_settings = false;
+                    self.dragging_settings_slider = false;
+                }
                 self.needs_redraw = true;
             }
+            HudAction::ToggleSettings => self.toggle_settings(),
         }
+    }
+
+    pub(crate) fn settings_panel_view(&self) -> SettingsPanelView<'_> {
+        SettingsPanelView {
+            theme: &self.active_theme,
+            available_themes: &self.available_themes,
+            font_family: self.font_family.as_deref(),
+            font_size: self.font_size,
+            line_height: self.line_height,
+            glass_density: self.workspace.glass_density,
+            window_opacity: self.window_opacity,
+            reduced_motion: self.reduced_motion,
+            reduced_transparency: self.reduced_transparency,
+            lang: self.lang,
+            cursor_pos: Some(self.cursor_pos),
+        }
+    }
+
+    pub(crate) fn ensure_fonts_discovered(&mut self) {
+        if !self.fonts_discovered {
+            self.available_fonts = discover_monospace_fonts();
+            self.fonts_discovered = true;
+        }
+    }
+
+    pub(crate) fn refresh_available_themes(&mut self) {
+        self.available_themes = list_available_themes(self.themes_dir.as_deref());
+    }
+
+    pub(crate) fn open_settings(&mut self) {
+        self.refresh_available_themes();
+        self.ensure_fonts_discovered();
+        self.show_settings = true;
+        self.show_help = false;
+        self.context_menu = None;
+        self.dragging_settings_slider = false;
+        self.needs_redraw = true;
+    }
+
+    pub(crate) fn close_settings(&mut self) {
+        self.show_settings = false;
+        self.dragging_settings_slider = false;
+        self.needs_redraw = true;
+    }
+
+    pub(crate) fn toggle_settings(&mut self) {
+        if self.show_settings {
+            self.close_settings();
+        } else {
+            self.open_settings();
+        }
+    }
+
+    pub(crate) fn mark_pass1_dirty_and_sync_pty_grids(&mut self) {
+        self.cached_snapshots.fill(None);
+        if let Some(gpu) = self.gpu.as_mut() {
+            for cache in gpu.panel_caches.values_mut() {
+                cache.has_rendered = false;
+            }
+        }
+        let (vw, vh) = self
+            .gpu
+            .as_ref()
+            .map(|gpu| (gpu.config.width, gpu.config.height))
+            .unwrap_or((PANEL_TEX_WIDTH, PANEL_TEX_HEIGHT));
+        let active_panel_idx = self.workspace.active_panel;
+        for (idx, panel) in self.workspace.panels.iter_mut().enumerate() {
+            let is_active = idx == active_panel_idx;
+            let (target_w, target_h) = if self.view_mode == ViewMode::Focus && is_active {
+                (vw.clamp(640, 2560), vh.saturating_sub(44).clamp(400, 1440))
+            } else {
+                (PANEL_TEX_WIDTH, PANEL_TEX_HEIGHT)
+            };
+            let (cols, rows) = compute_terminal_grid_with_line_height(
+                target_w,
+                target_h,
+                self.font_size,
+                self.line_height,
+            );
+            panel.sync_pty_grid(cols, rows);
+        }
+        self.needs_redraw = true;
+    }
+
+    pub(crate) fn apply_resolved_theme(&mut self, next_theme: ThemeProfile) {
+        self.accent_rgb = if next_theme.name == "omarchy-ice" {
+            accent_rgb_f32()
+        } else {
+            rgb_u8_to_f32(next_theme.ui.glass_accent)
+        };
+        self.workspace
+            .set_glass_density(next_theme.glass.glass_density);
+        self.window_opacity = next_theme.glass.window_opacity.clamp(0.35, 1.0);
+        self.reduced_transparency = next_theme.glass.reduced_transparency;
+        self.set_reduced_motion(next_theme.glass.reduced_motion);
+        self.active_theme = next_theme;
+        self.cached_snapshots.fill(None);
+        if let Some(gpu) = self.gpu.as_mut() {
+            for cache in gpu.panel_caches.values_mut() {
+                cache.has_rendered = false;
+            }
+        }
+        self.needs_redraw = true;
+    }
+
+    pub(crate) fn apply_settings_action(&mut self, action: SettingsAction) {
+        match action {
+            SettingsAction::SelectTheme(name) => {
+                let next_theme = resolve_theme(&name, self.themes_dir.as_deref());
+                self.apply_resolved_theme(next_theme);
+                self.save_config();
+                let msg = format!(
+                    "{}{}",
+                    tr(self.lang, TextKey::ToastThemePrefix),
+                    self.active_theme.display_name
+                );
+                self.show_toast(msg);
+            }
+            SettingsAction::PrevFontFamily | SettingsAction::NextFontFamily => {
+                self.ensure_fonts_discovered();
+                let options = font_family_options(&self.available_fonts);
+                let current_idx = options
+                    .iter()
+                    .position(|opt| match (opt.as_deref(), self.font_family.as_deref()) {
+                        (None, None) => true,
+                        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+                        _ => false,
+                    })
+                    .unwrap_or(0);
+                let next_idx = if matches!(action, SettingsAction::PrevFontFamily) {
+                    (current_idx + options.len() - 1) % options.len()
+                } else {
+                    (current_idx + 1) % options.len()
+                };
+                self.font_family = options[next_idx].clone();
+                self.mark_pass1_dirty_and_sync_pty_grids();
+                self.save_config();
+            }
+            SettingsAction::StepFontSize(delta) => {
+                if delta.is_finite() {
+                    self.font_size = (self.font_size + delta).clamp(10.0, 28.0);
+                }
+                self.mark_pass1_dirty_and_sync_pty_grids();
+                self.save_config();
+            }
+            SettingsAction::StepLineHeight(delta) => {
+                if delta.is_finite() {
+                    let stepped = ((self.line_height + delta) * 100.0).round() / 100.0;
+                    self.line_height = stepped.clamp(1.0, 2.2);
+                }
+                self.mark_pass1_dirty_and_sync_pty_grids();
+                self.save_config();
+            }
+            SettingsAction::SetGlassDensity(v) => {
+                if v.is_finite() {
+                    self.workspace.set_glass_density(v.clamp(0.45, 0.98));
+                    self.active_theme.glass.glass_density = self.workspace.glass_density;
+                }
+                self.save_config();
+                self.needs_redraw = true;
+            }
+            SettingsAction::SetWindowOpacity(v) => {
+                if v.is_finite() {
+                    let clamped = v.clamp(0.35, 1.0);
+                    self.window_opacity = clamped;
+                    self.active_theme.glass.window_opacity = clamped;
+                }
+                self.save_config();
+                self.needs_redraw = true;
+            }
+            SettingsAction::SetFresnel(v) => {
+                if v.is_finite() {
+                    self.active_theme.glass.fresnel_strength = v.clamp(0.0, 2.0);
+                }
+                self.save_config();
+                self.needs_redraw = true;
+            }
+            SettingsAction::SetGlow(v) => {
+                if v.is_finite() {
+                    self.active_theme.glass.glow_intensity = v.clamp(0.0, 2.0);
+                }
+                self.save_config();
+                self.needs_redraw = true;
+            }
+            SettingsAction::SetReflection(v) => {
+                if v.is_finite() {
+                    self.active_theme.glass.reflection_strength = v.clamp(0.0, 2.0);
+                }
+                self.save_config();
+                self.needs_redraw = true;
+            }
+            SettingsAction::SetBorderBrightness(v) => {
+                if v.is_finite() {
+                    self.active_theme.glass.border_brightness = v.clamp(0.0, 2.0);
+                }
+                self.save_config();
+                self.needs_redraw = true;
+            }
+            SettingsAction::ToggleReducedMotion => {
+                let next = !self.reduced_motion;
+                self.active_theme.glass.reduced_motion = next;
+                self.set_reduced_motion(next);
+                self.save_config();
+                self.needs_redraw = true;
+            }
+            SettingsAction::ToggleReducedTransparency => {
+                let next = !self.reduced_transparency;
+                self.reduced_transparency = next;
+                self.active_theme.glass.reduced_transparency = next;
+                self.save_config();
+                self.needs_redraw = true;
+            }
+            SettingsAction::SaveAsCustom => {
+                let mut custom = self.active_theme.clone();
+                if ThemeProfile::builtin(&self.active_theme.name).is_some() {
+                    custom.base = Some(self.active_theme.name.clone());
+                }
+                custom.name = "custom".to_string();
+                custom.display_name = "Custom".to_string();
+                custom.glass.glass_density = self.workspace.glass_density;
+                custom.glass.window_opacity = self.window_opacity;
+                custom.glass.reduced_motion = self.reduced_motion;
+                custom.glass.reduced_transparency = self.reduced_transparency;
+                let custom = custom.clamped();
+
+                if let Some(ref dir) = self.themes_dir {
+                    if let Err(e) = save_theme_to_path(&dir.join("custom.toml"), &custom) {
+                        warn!("Failed to save custom theme: {}", e);
+                    }
+                }
+                self.apply_resolved_theme(custom);
+                self.refresh_available_themes();
+                self.save_config();
+                self.show_toast(tr(self.lang, TextKey::ToastThemeSaved));
+            }
+            SettingsAction::ExportTheme => {
+                let mut exported = self.active_theme.clone();
+                exported.glass.glass_density = self.workspace.glass_density;
+                exported.glass.window_opacity = self.window_opacity;
+                exported.glass.reduced_motion = self.reduced_motion;
+                exported.glass.reduced_transparency = self.reduced_transparency;
+                let exported = exported.clamped();
+
+                let slug = sanitize_theme_slug(&exported.name, "custom");
+                if let Some(ref dir) = self.themes_dir {
+                    let export_path = dir.join(format!("{}-export.toml", slug));
+                    if let Err(e) = save_theme_to_path(&export_path, &exported) {
+                        warn!("Failed to write exported theme {:?}: {}", export_path, e);
+                    }
+                }
+                if self.clipboard_enabled {
+                    if let Ok(toml_text) = toml::to_string_pretty(&exported) {
+                        let _ = copy_text_to_clipboard(&toml_text);
+                    }
+                }
+                self.show_toast(tr(self.lang, TextKey::ToastThemeExported));
+            }
+            SettingsAction::ImportTheme => {
+                let clipboard_raw = if self.clipboard_enabled {
+                    paste_text_from_clipboard(false).ok().flatten()
+                } else {
+                    None
+                };
+                self.import_theme_from_sources(clipboard_raw.as_deref());
+            }
+            SettingsAction::ResetPreset => {
+                let reset_theme = ThemeProfile::builtin(&self.active_theme.name)
+                    .or_else(|| {
+                        self.active_theme
+                            .base
+                            .as_deref()
+                            .and_then(ThemeProfile::builtin)
+                    })
+                    .unwrap_or_default();
+                self.apply_resolved_theme(reset_theme);
+                self.save_config();
+                self.show_toast(tr(self.lang, TextKey::ToastPresetReset));
+            }
+            SettingsAction::Close => {
+                self.close_settings();
+            }
+        }
+    }
+
+    pub(crate) fn import_theme_from_sources(&mut self, clipboard_toml: Option<&str>) {
+        let parsed_from_clip = clipboard_toml.and_then(|raw| parse_imported_theme_toml(raw).ok());
+        let resolved = match parsed_from_clip {
+            Some(pair) => Some(pair),
+            None => self
+                .themes_dir
+                .as_ref()
+                .and_then(|dir| std::fs::read_to_string(dir.join("import.toml")).ok())
+                .and_then(|raw| parse_imported_theme_toml(&raw).ok()),
+        };
+
+        let Some((profile, slug)) = resolved else {
+            self.show_toast(tr(self.lang, TextKey::ToastThemeImportFailed));
+            return;
+        };
+
+        if let Some(ref dir) = self.themes_dir {
+            let target_path = dir.join(format!("{}.toml", slug));
+            if let Err(e) = save_theme_to_path(&target_path, &profile) {
+                warn!("Failed to save imported theme {:?}: {}", target_path, e);
+                self.show_toast(tr(self.lang, TextKey::ToastThemeImportFailed));
+                return;
+            }
+        }
+
+        self.apply_resolved_theme(profile);
+        self.refresh_available_themes();
+        self.save_config();
+        self.show_toast(tr(self.lang, TextKey::ToastThemeImported));
     }
 
     pub(crate) fn handle_context_menu_action(
@@ -705,6 +1026,71 @@ impl PrismTerminalApp {
         }
         visible
     }
+}
+
+pub(crate) fn sanitize_theme_slug(raw: &str, fallback: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut prev_dash = false;
+    for ch in raw.trim().chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            out.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if (ch == '-' || ch.is_whitespace()) && !out.is_empty() && !prev_dash {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    if out.is_empty() || out == "." || out == ".." {
+        fallback.to_string()
+    } else {
+        out
+    }
+}
+
+fn parse_imported_theme_toml(raw: &str) -> Result<(ThemeProfile, String), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Empty theme TOML".to_string());
+    }
+    let table: toml::Table =
+        toml::from_str(trimmed).map_err(|e| format!("Invalid theme TOML: {}", e))?;
+    let has_theme_key = [
+        "name",
+        "display_name",
+        "base",
+        "mode",
+        "ui",
+        "ansi",
+        "glass",
+    ]
+    .iter()
+    .any(|k| table.contains_key(*k));
+    if !has_theme_key {
+        return Err("TOML document contains no PRISM theme keys".to_string());
+    }
+    let has_explicit_name = table
+        .get("name")
+        .and_then(|v| v.as_str())
+        .is_some_and(|s| !s.trim().is_empty());
+    let has_explicit_display = table
+        .get("display_name")
+        .and_then(|v| v.as_str())
+        .is_some_and(|s| !s.trim().is_empty());
+
+    let mut profile = parse_theme_toml(trimmed)?;
+    let slug = if has_explicit_name {
+        sanitize_theme_slug(&profile.name, "imported")
+    } else {
+        if !has_explicit_display {
+            profile.display_name = "Imported".to_string();
+        }
+        "imported".to_string()
+    };
+    profile.name = slug.clone();
+    Ok((profile, slug))
 }
 
 pub(crate) fn empty_snapshot(cwd: PathBuf, git_branch: Option<String>) -> TerminalSnapshot {
@@ -955,5 +1341,181 @@ reduced_transparency = false
                 i
             );
         }
+    }
+
+    #[test]
+    fn test_apply_settings_action_select_theme_typography_sliders_and_toggles() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let themes_dir = tmp.path().join("themes");
+        std::fs::create_dir_all(&themes_dir).unwrap();
+        let cfg_path = tmp.path().join("config.toml");
+
+        let mut app = PrismTerminalApp::new();
+        app.themes_dir = Some(themes_dir);
+        app.config_path = Some(cfg_path.clone());
+        app.available_fonts = vec!["JetBrains Mono".to_string(), "Fira Code".to_string()];
+        app.fonts_discovered = true;
+
+        // 1. SelectTheme("obsidian-smoke") & SelectTheme("high-contrast")
+        app.apply_settings_action(SettingsAction::SelectTheme("obsidian-smoke".to_string()));
+        assert_eq!(app.active_theme.name, "obsidian-smoke");
+        assert!((app.workspace.glass_density - 0.86).abs() < 1e-5);
+        assert!((app.window_opacity - 0.96).abs() < 1e-5);
+        assert!(!app.reduced_transparency);
+        assert_eq!(
+            app.accent_rgb,
+            rgb_u8_to_f32(app.active_theme.ui.glass_accent)
+        );
+        assert_eq!(
+            PrismConfig::load_from_path(&cfg_path).active_theme,
+            "obsidian-smoke"
+        );
+
+        app.apply_settings_action(SettingsAction::SelectTheme("high-contrast".to_string()));
+        assert_eq!(app.active_theme.name, "high-contrast");
+        assert!(app.reduced_transparency);
+
+        // 2. ToggleReducedTransparency
+        app.apply_settings_action(SettingsAction::ToggleReducedTransparency);
+        assert!(!app.reduced_transparency);
+        assert!(!app.active_theme.glass.reduced_transparency);
+        assert!(!PrismConfig::load_from_path(&cfg_path).reduced_transparency);
+
+        // 3. StepLineHeight & clamping
+        app.line_height = 1.33;
+        app.apply_settings_action(SettingsAction::StepLineHeight(0.05));
+        assert!((app.line_height - 1.38).abs() < 1e-5);
+        assert!((PrismConfig::load_from_path(&cfg_path).line_height - 1.38).abs() < 1e-5);
+
+        app.apply_settings_action(SettingsAction::StepLineHeight(5.0));
+        assert!((app.line_height - 2.2).abs() < 1e-5);
+        app.apply_settings_action(SettingsAction::StepLineHeight(-5.0));
+        assert!((app.line_height - 1.0).abs() < 1e-5);
+
+        // 4. Font family cycling (None -> JetBrains Mono -> Fira Code -> None)
+        assert_eq!(app.font_family, None);
+        app.apply_settings_action(SettingsAction::NextFontFamily);
+        assert_eq!(app.font_family.as_deref(), Some("JetBrains Mono"));
+        assert_eq!(
+            PrismConfig::load_from_path(&cfg_path)
+                .font_family
+                .as_deref(),
+            Some("JetBrains Mono")
+        );
+        app.apply_settings_action(SettingsAction::PrevFontFamily);
+        assert_eq!(app.font_family, None);
+
+        // 5. SetFresnel & clamping
+        app.apply_settings_action(SettingsAction::SetFresnel(1.65));
+        assert!((app.active_theme.glass.fresnel_strength - 1.65).abs() < 1e-5);
+        app.apply_settings_action(SettingsAction::SetFresnel(9.0));
+        assert!((app.active_theme.glass.fresnel_strength - 2.0).abs() < 1e-5);
+        app.apply_settings_action(SettingsAction::SetFresnel(-2.0));
+        assert!((app.active_theme.glass.fresnel_strength - 0.0).abs() < 1e-5);
+
+        // 6. ToggleReducedMotion stops inertia immediately
+        app.orbit_inertia.kick(0.20);
+        assert!(app.orbit_inertia.is_active());
+        app.apply_settings_action(SettingsAction::ToggleReducedMotion);
+        assert!(app.reduced_motion);
+        assert!(app.active_theme.glass.reduced_motion);
+        assert!(!app.orbit_inertia.is_active());
+    }
+
+    #[test]
+    fn test_apply_settings_action_save_custom_export_import_and_reset_roundtrip() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let themes_dir = tmp.path().join("themes");
+        std::fs::create_dir_all(&themes_dir).unwrap();
+        let cfg_path = tmp.path().join("config.toml");
+
+        let mut app = PrismTerminalApp::new();
+        app.themes_dir = Some(themes_dir.clone());
+        app.config_path = Some(cfg_path.clone());
+        app.lang = prism_term::Lang::Pl;
+
+        // Start from amber-hud, customize Fresnel, Glow, Window Opacity, and Reduced Transparency
+        app.apply_settings_action(SettingsAction::SelectTheme("amber-hud".to_string()));
+        app.apply_settings_action(SettingsAction::SetFresnel(1.75));
+        app.apply_settings_action(SettingsAction::SetGlow(1.40));
+        app.apply_settings_action(SettingsAction::SetWindowOpacity(0.84));
+        app.apply_settings_action(SettingsAction::ToggleReducedTransparency);
+
+        // SaveAsCustom -> ~/.config/prism-term/themes/custom.toml
+        app.apply_settings_action(SettingsAction::SaveAsCustom);
+        let custom_path = themes_dir.join("custom.toml");
+        assert!(custom_path.is_file());
+        assert_eq!(app.active_theme.name, "custom");
+        assert_eq!(app.active_theme.display_name, "Custom");
+        assert_eq!(app.active_theme.base.as_deref(), Some("amber-hud"));
+        assert!(app.available_themes.contains(&"custom".to_string()));
+        assert_eq!(
+            PrismConfig::load_from_path(&cfg_path).active_theme,
+            "custom"
+        );
+        assert_eq!(
+            app.current_toast(Instant::now()).as_deref(),
+            Some(tr(prism_term::Lang::Pl, TextKey::ToastThemeSaved))
+        );
+
+        // ExportTheme -> custom-export.toml
+        app.apply_settings_action(SettingsAction::ExportTheme);
+        let export_path = themes_dir.join("custom-export.toml");
+        assert!(export_path.is_file());
+        assert_eq!(
+            app.current_toast(Instant::now()).as_deref(),
+            Some(tr(prism_term::Lang::Pl, TextKey::ToastThemeExported))
+        );
+
+        // Prepare import.toml from exported TOML with an unsanitized name
+        let exported_toml = std::fs::read_to_string(&export_path).unwrap();
+        let import_toml = exported_toml
+            .replace("name = \"custom\"", "name = \"Aurora Smoke!\"")
+            .replace(
+                "display_name = \"Custom\"",
+                "display_name = \"Aurora Smoke\"",
+            );
+        std::fs::write(themes_dir.join("import.toml"), import_toml).unwrap();
+
+        // Switch away to omarchy-ice, then ImportTheme -> aurora-smoke.toml
+        app.apply_settings_action(SettingsAction::SelectTheme("omarchy-ice".to_string()));
+        assert_eq!(app.active_theme.name, "omarchy-ice");
+
+        app.apply_settings_action(SettingsAction::ImportTheme);
+        assert!(themes_dir.join("aurora-smoke.toml").is_file());
+        assert_eq!(app.active_theme.name, "aurora-smoke");
+        assert_eq!(app.active_theme.display_name, "Aurora Smoke");
+        assert!((app.active_theme.glass.fresnel_strength - 1.75).abs() < 1e-5);
+        assert!((app.active_theme.glass.glow_intensity - 1.40).abs() < 1e-5);
+        assert!((app.window_opacity - 0.84).abs() < 1e-5);
+        assert!(app.reduced_transparency);
+        assert!(app.available_themes.contains(&"aurora-smoke".to_string()));
+        assert_eq!(
+            PrismConfig::load_from_path(&cfg_path).active_theme,
+            "aurora-smoke"
+        );
+        assert_eq!(
+            app.current_toast(Instant::now()).as_deref(),
+            Some(tr(prism_term::Lang::Pl, TextKey::ToastThemeImported))
+        );
+
+        // ResetPreset on custom theme with base="amber-hud" restores built-in amber-hud defaults
+        app.apply_settings_action(SettingsAction::ResetPreset);
+        assert_eq!(app.active_theme.name, "amber-hud");
+        assert!((app.active_theme.glass.fresnel_strength - 1.05).abs() < 1e-5);
+        assert!(!app.reduced_transparency);
+        assert_eq!(
+            app.current_toast(Instant::now()).as_deref(),
+            Some(tr(prism_term::Lang::Pl, TextKey::ToastPresetReset))
+        );
+
+        // Invalid / corrupt import.toml shows ToastThemeImportFailed cleanly and never panics
+        std::fs::write(themes_dir.join("import.toml"), "not valid [[[ toml").unwrap();
+        app.apply_settings_action(SettingsAction::ImportTheme);
+        assert_eq!(app.active_theme.name, "amber-hud");
+        assert_eq!(
+            app.current_toast(Instant::now()).as_deref(),
+            Some(tr(prism_term::Lang::Pl, TextKey::ToastThemeImportFailed))
+        );
     }
 }

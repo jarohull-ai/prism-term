@@ -209,6 +209,7 @@ impl ScreenshotContext {
                 false,
                 None,
                 None,
+                None,
             )
             .expect("Pass 2 render failed");
 
@@ -614,6 +615,7 @@ fn main() -> std::io::Result<()> {
             &hud,
             2.0,
             true,
+            None,
             None,
             None,
         )

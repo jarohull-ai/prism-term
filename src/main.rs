@@ -12,10 +12,11 @@ use log::{error, info, warn};
 use prism_term::panel_pass::{PANEL_TEX_HEIGHT, PANEL_TEX_WIDTH};
 use prism_term::{
     compute_terminal_grid_with_line_height, default_themes_dir, detect_system_language,
-    parse_cli_args, resolve_theme, rgb_u8_to_f32, shell_quote_path, CliArgs, ContextMenuView,
-    HudInfo, Lang, LayoutEngine, OrbitInertia, PanelDrawItem, PanelHeaderInfo, PanelOverlay,
-    PanelRenderCache, PanelRenderer, PanelThemeStyle, PrismConfig, ScenePass, SearchBarView,
-    SearchMatch, TerminalSnapshot, TextSelection, ThemeProfile, TouchManager, ViewMode, Workspace,
+    list_available_themes, parse_cli_args, resolve_theme, rgb_u8_to_f32, shell_quote_path, CliArgs,
+    ContextMenuView, HudInfo, Lang, LayoutEngine, OrbitInertia, PanelDrawItem, PanelHeaderInfo,
+    PanelOverlay, PanelRenderCache, PanelRenderer, PanelThemeStyle, PrismConfig, ScenePass,
+    SearchBarView, SearchMatch, SettingsPanelView, TerminalSnapshot, TextSelection, ThemeProfile,
+    TouchManager, ViewMode, Workspace,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -57,6 +58,8 @@ pub(crate) struct PrismTerminalApp {
     startup_panels: usize,
     startup_cwd: Option<PathBuf>,
     config_path: Option<PathBuf>,
+    themes_dir: Option<PathBuf>,
+    clipboard_enabled: bool,
     cursor_pos: (f32, f32),
     rmb_pressed: bool,
     rmb_press_pos: Option<(f32, f32)>,
@@ -70,6 +73,11 @@ pub(crate) struct PrismTerminalApp {
     reduced_motion: bool,
     reduced_transparency: bool,
     show_help: bool,
+    show_settings: bool,
+    available_themes: Vec<String>,
+    available_fonts: Vec<String>,
+    fonts_discovered: bool,
+    dragging_settings_slider: bool,
     last_lmb_click: Option<(f32, f32, Instant)>,
     lmb_click_count: u8,
     lmb_dragging_selection: bool,
@@ -90,7 +98,10 @@ pub(crate) struct PrismTerminalApp {
 impl PrismTerminalApp {
     #[cfg(test)]
     pub(crate) fn new() -> Self {
-        Self::from_cli_and_config(CliArgs::default(), PrismConfig::default(), None)
+        let mut app = Self::from_cli_and_config(CliArgs::default(), PrismConfig::default(), None);
+        app.themes_dir = None;
+        app.clipboard_enabled = false;
+        app
     }
 
     fn from_cli_and_config(cli: CliArgs, cfg: PrismConfig, config_path: Option<PathBuf>) -> Self {
@@ -117,7 +128,9 @@ impl PrismTerminalApp {
                 (!s.is_empty()).then_some(s)
             })
             .unwrap_or("omarchy-ice");
-        let active_theme = resolve_theme(requested_theme, default_themes_dir().as_deref());
+        let themes_dir = default_themes_dir();
+        let active_theme = resolve_theme(requested_theme, themes_dir.as_deref());
+        let available_themes = list_available_themes(themes_dir.as_deref());
         let accent_rgb = rgb_u8_to_f32(active_theme.ui.glass_accent);
         let reduced_motion = cfg.reduced_motion || active_theme.glass.reduced_motion;
         let mut layout_engine = LayoutEngine::new(0, view_mode);
@@ -157,6 +170,8 @@ impl PrismTerminalApp {
             startup_panels,
             startup_cwd: cli.cwd,
             config_path,
+            themes_dir,
+            clipboard_enabled: true,
             cursor_pos: (0.0, 0.0),
             rmb_pressed: false,
             rmb_press_pos: None,
@@ -170,6 +185,11 @@ impl PrismTerminalApp {
             reduced_motion,
             reduced_transparency,
             show_help: false,
+            show_settings: false,
+            available_themes,
+            available_fonts: Vec::new(),
+            fonts_discovered: false,
+            dragging_settings_slider: false,
             last_lmb_click: None,
             lmb_click_count: 0,
             lmb_dragging_selection: false,
@@ -553,6 +573,20 @@ impl PrismTerminalApp {
             None
         };
 
+        let settings_view = self.show_settings.then(|| SettingsPanelView {
+            theme: &self.active_theme,
+            available_themes: &self.available_themes,
+            font_family: self.font_family.as_deref(),
+            font_size: self.font_size,
+            line_height: self.line_height,
+            glass_density: self.workspace.glass_density,
+            window_opacity: self.window_opacity,
+            reduced_motion: self.reduced_motion,
+            reduced_transparency: self.reduced_transparency,
+            lang: self.lang,
+            cursor_pos: Some(self.cursor_pos),
+        });
+
         let elapsed_secs = now.duration_since(self.start_time).as_secs_f32();
         if let Err(e) = gpu.scene_pass.render_scene(
             &gpu.device,
@@ -567,6 +601,7 @@ impl PrismTerminalApp {
             self.show_help,
             self.context_menu.as_ref(),
             search_view.as_ref(),
+            settings_view.as_ref(),
         ) {
             error!("Pass 2 render_scene error: {}", e);
         }
@@ -650,6 +685,7 @@ impl ApplicationHandler for PrismTerminalApp {
                 self.rmb_pressed = false;
                 self.rmb_press_pos = None;
                 self.lmb_dragging_selection = false;
+                self.dragging_settings_slider = false;
                 self.hovered_url = None;
                 self.layout_engine.rmb_drag_state = None;
             }

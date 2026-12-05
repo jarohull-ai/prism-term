@@ -6,6 +6,9 @@
 use crate::i18n::{self, Lang, TextKey};
 use crate::layout::ViewMode;
 use crate::panel_pass::{push_quad, QuadVertex};
+use crate::settings_panel::{
+    append_settings_panel_overlay, settings_panel_rect, SettingsPanelView,
+};
 use crate::theme::{rgb_u8_to_f32, ColorSchemeMode, ThemeProfile};
 use glyphon::{
     Attrs, Buffer as GlyphonBuffer, Color as GlyphonColor, Family, FontSystem, Metrics, Resolution,
@@ -31,6 +34,7 @@ pub enum HudAction {
     NewTab,
     CycleLanguage,
     ToggleHelp,
+    ToggleSettings,
 }
 
 /// Screen-space geometry and label for one clickable HUD pill button.
@@ -158,7 +162,7 @@ pub fn pick_context_menu_item(
         .map(|idx| CONTEXT_MENU_ITEMS[idx].0)
 }
 
-/// Compute layout rectangles for all 8 localized clickable bottom HUD pill buttons.
+/// Compute layout rectangles for all 9 localized clickable bottom HUD pill buttons.
 /// Pill widths are computed dynamically from character count so EN/PL/DE/ES/FR labels never clip or overlap.
 pub fn hud_buttons_for_viewport(viewport_w: u32, viewport_h: u32, lang: Lang) -> Vec<HudButton> {
     let vw_f = viewport_w.max(1) as f32;
@@ -166,7 +170,7 @@ pub fn hud_buttons_for_viewport(viewport_w: u32, viewport_h: u32, lang: Lang) ->
     let hud_y = (vh_f - HUD_BAR_HEIGHT - HUD_BOTTOM_MARGIN).max(0.0);
     let hud_w = (vw_f - 2.0 * HUD_SIDE_MARGIN).max(120.0);
 
-    let specs: [(HudAction, String); 8] = [
+    let specs: [(HudAction, String); 9] = [
         (
             HudAction::Orbit,
             format!("F1 {}", i18n::tr(lang, TextKey::HudOrbit)),
@@ -195,6 +199,10 @@ pub fn hud_buttons_for_viewport(viewport_w: u32, viewport_h: u32, lang: Lang) ->
         (
             HudAction::ToggleHelp,
             format!("? {}", i18n::tr(lang, TextKey::HudHelp)),
+        ),
+        (
+            HudAction::ToggleSettings,
+            i18n::tr(lang, TextKey::HudSettings).to_string(),
         ),
     ];
 
@@ -311,7 +319,7 @@ pub(crate) struct HudOverlayGpu<'a> {
     pub text_renderer: &'a mut TextRenderer,
 }
 
-/// Build all 2D overlay quads (help modal, search bar, bottom HUD bar + 8 pills, toast, context menu),
+/// Build all 2D overlay quads (help modal, search bar, settings panel, bottom HUD bar + 9 pills, toast, context menu),
 /// upload the vertex buffer, and prepare glyphon 0.5 text buffers. Returns the vertex count to draw.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_hud_overlay(
@@ -326,8 +334,10 @@ pub(crate) fn prepare_hud_overlay(
     show_help: bool,
     context_menu: Option<&ContextMenuView>,
     search_bar: Option<&SearchBarView<'_>>,
+    settings_panel: Option<&SettingsPanelView<'_>>,
 ) -> Result<u32, String> {
     let (vw, vh) = viewport_size;
+    let settings_open = settings_panel.is_some();
     let vw_f = vw as f32;
     let vh_f = vh as f32;
     let hud_y = (vh_f - HUD_BAR_HEIGHT - HUD_BOTTOM_MARGIN).max(0.0);
@@ -530,6 +540,19 @@ pub(crate) fn prepare_hud_overlay(
         (sx, sy, sw, sh)
     });
 
+    // Optional Centered Frosted-Glass Settings Panel (dimmed backdrop + glass card + controls)
+    let settings_texts = settings_panel.map(|sp_view| {
+        append_settings_panel_overlay(
+            &mut hud_quads,
+            sp_view,
+            vw,
+            vh,
+            accent,
+            win_opacity,
+            reduced_transparency,
+        )
+    });
+
     // Subtle translucent bottom HUD bar background (36px tall)
     push_quad(
         &mut hud_quads,
@@ -554,7 +577,7 @@ pub(crate) fn prepare_hud_overlay(
         ],
     );
 
-    // 8 localized clickable glass pill buttons
+    // 9 localized clickable glass pill buttons
     let hud_buttons = hud_buttons_for_viewport(vw, vh, lang);
     for btn in &hud_buttons {
         let is_pill_active = match btn.action {
@@ -563,6 +586,7 @@ pub(crate) fn prepare_hud_overlay(
             HudAction::Grid => hud.view_mode == ViewMode::Grid,
             HudAction::Focus => hud.view_mode == ViewMode::Focus,
             HudAction::ToggleHelp => show_help,
+            HudAction::ToggleSettings => settings_open,
             HudAction::NewPanel | HudAction::NewTab | HudAction::CycleLanguage => false,
         };
 
@@ -800,6 +824,7 @@ pub(crate) fn prepare_hud_overlay(
             HudAction::Grid => hud.view_mode == ViewMode::Grid,
             HudAction::Focus => hud.view_mode == ViewMode::Focus,
             HudAction::ToggleHelp => show_help,
+            HudAction::ToggleSettings => settings_open,
             HudAction::NewPanel | HudAction::NewTab | HudAction::CycleLanguage => false,
         };
         let mut buf = GlyphonBuffer::new(gpu.font_system, Metrics::new(12.0, 16.0));
@@ -969,6 +994,27 @@ pub(crate) fn prepare_hud_overlay(
             (left_buf, hints_buf, (sx, sy, sw, sh))
         });
 
+    // Optional Frosted-Glass Settings Panel text buffers
+    let settings_buffers = settings_texts.map(|items| {
+        let (px, py, pw, ph) = settings_panel_rect(vw, vh);
+        let mut bufs = Vec::with_capacity(items.len());
+        for (text, x, y, max_w, font_size, color) in items {
+            let line_h = (font_size * 1.35).ceil().max(font_size + 3.0);
+            let mut buf = GlyphonBuffer::new(gpu.font_system, Metrics::new(font_size, line_h));
+            buf.set_wrap(gpu.font_system, Wrap::None);
+            buf.set_size(gpu.font_system, max_w.max(16.0), line_h + 6.0);
+            buf.set_text(
+                gpu.font_system,
+                &text,
+                Attrs::new().family(Family::Monospace).color(color),
+                Shaping::Advanced,
+            );
+            buf.shape_until_scroll(gpu.font_system);
+            bufs.push((buf, x, y, max_w, line_h, color));
+        }
+        (bufs, (px, py, pw, ph))
+    });
+
     // Optional Glass Context Menu item text buffers
     let menu_buffers = menu_rect.map(|(cx, cy, cw, ch, hovered_idx)| {
         let mut item_bufs: Vec<(GlyphonBuffer, usize)> =
@@ -1103,6 +1149,32 @@ pub(crate) fn prepare_hud_overlay(
         });
     }
 
+    if let Some((ref bufs, (px, py, pw, ph))) = settings_buffers {
+        let panel_right = (px + pw - 4.0) as i32;
+        let panel_bottom = (py + ph - 2.0) as i32;
+        for (buf, x, y, max_w, line_h, color) in bufs {
+            let right = ((*x + *max_w).ceil() as i32)
+                .min(panel_right)
+                .max(*x as i32 + 1);
+            let bottom = ((*y + *line_h + 6.0).ceil() as i32)
+                .min(panel_bottom)
+                .max(*y as i32 + 1);
+            text_areas.push(TextArea {
+                buffer: buf,
+                left: *x,
+                top: *y,
+                scale: 1.0,
+                bounds: TextBounds {
+                    left: (*x as i32).max(px as i32),
+                    top: (*y as i32).max(py as i32),
+                    right,
+                    bottom,
+                },
+                default_color: *color,
+            });
+        }
+    }
+
     if let Some((ref item_bufs, (cx, cy, cw, ch))) = menu_buffers {
         for (buf, idx) in item_bufs {
             let ry = cy + CONTEXT_MENU_PAD_Y + (*idx as f32) * CONTEXT_MENU_ROW_HEIGHT;
@@ -1146,7 +1218,6 @@ mod tests {
 
     #[test]
     fn test_hud_buttons_for_viewport_and_pick_all_langs() {
-        let (vw, vh) = (1916, 1020);
         let expected_actions = [
             HudAction::Orbit,
             HudAction::Flip,
@@ -1156,66 +1227,75 @@ mod tests {
             HudAction::NewTab,
             HudAction::CycleLanguage,
             HudAction::ToggleHelp,
+            HudAction::ToggleSettings,
         ];
 
-        for lang in [Lang::En, Lang::Pl, Lang::De, Lang::Es, Lang::Fr] {
-            let buttons = hud_buttons_for_viewport(vw, vh, lang);
-            assert_eq!(buttons.len(), 8);
+        for &(vw, vh) in &[(1280u32, 720u32), (1916u32, 1020u32)] {
+            for lang in [Lang::En, Lang::Pl, Lang::De, Lang::Es, Lang::Fr] {
+                let buttons = hud_buttons_for_viewport(vw, vh, lang);
+                assert_eq!(buttons.len(), 9);
 
-            for (btn, &expected) in buttons.iter().zip(expected_actions.iter()) {
-                assert_eq!(btn.action, expected);
-                assert!(btn.w > 20.0 && btn.h > 10.0);
-                assert!(btn.x >= 0.0 && btn.x + btn.w <= vw as f32);
-                assert!(btn.y >= 0.0 && btn.y + btn.h <= vh as f32);
+                for (btn, &expected) in buttons.iter().zip(expected_actions.iter()) {
+                    assert_eq!(btn.action, expected);
+                    assert!(btn.w > 20.0 && btn.h > 10.0);
+                    assert!(btn.x >= 0.0 && btn.x + btn.w <= vw as f32);
+                    assert!(btn.y >= 0.0 && btn.y + btn.h <= vh as f32);
 
-                let cx = btn.x + btn.w * 0.5;
-                let cy = btn.y + btn.h * 0.5;
+                    let cx = btn.x + btn.w * 0.5;
+                    let cy = btn.y + btn.h * 0.5;
+                    assert_eq!(
+                        pick_hud_button_in_viewport(vw, vh, lang, cx, cy),
+                        Some(expected),
+                        "Center of pill {:?} in {:?} at {}x{} should hit",
+                        expected,
+                        lang,
+                        vw,
+                        vh
+                    );
+
+                    // Touch hit zone (>= 44px from bottom edge) must also register hits
+                    let touch_y = vh as f32 - 42.0;
+                    assert_eq!(
+                        pick_hud_button_in_viewport(vw, vh, lang, cx, touch_y),
+                        Some(expected),
+                        "Touch zone for pill {:?} in {:?} at {}x{} should hit",
+                        expected,
+                        lang,
+                        vw,
+                        vh
+                    );
+                }
+
+                // Verify non-overlapping horizontal layout
+                for pair in buttons.windows(2) {
+                    assert!(
+                        pair[0].x + pair[0].w < pair[1].x,
+                        "HUD pills in {:?} at {}x{} must not overlap: {:?} vs {:?}",
+                        lang,
+                        vw,
+                        vh,
+                        pair[0],
+                        pair[1]
+                    );
+                }
+
+                // Verify misses above bar, in gap between pills, and far right of pills
                 assert_eq!(
-                    pick_hud_button_in_viewport(vw, vh, lang, cx, cy),
-                    Some(expected),
-                    "Center of pill {:?} in {:?} should hit",
-                    expected,
-                    lang
+                    pick_hud_button_in_viewport(vw, vh, lang, 100.0, 200.0),
+                    None
                 );
-
-                // Touch hit zone (>= 44px from bottom edge) must also register hits
-                let touch_y = vh as f32 - 42.0;
+                let gap_x = (buttons[0].x + buttons[0].w + buttons[1].x) * 0.5;
+                let gap_y = buttons[0].y + buttons[0].h * 0.5;
                 assert_eq!(
-                    pick_hud_button_in_viewport(vw, vh, lang, cx, touch_y),
-                    Some(expected),
-                    "Touch zone for pill {:?} in {:?} should hit",
-                    expected,
-                    lang
+                    pick_hud_button_in_viewport(vw, vh, lang, gap_x, gap_y),
+                    None
+                );
+                let far_right_x = buttons.last().unwrap().x + buttons.last().unwrap().w + 50.0;
+                assert_eq!(
+                    pick_hud_button_in_viewport(vw, vh, lang, far_right_x, gap_y),
+                    None
                 );
             }
-
-            // Verify non-overlapping horizontal layout
-            for pair in buttons.windows(2) {
-                assert!(
-                    pair[0].x + pair[0].w < pair[1].x,
-                    "HUD pills in {:?} must not overlap: {:?} vs {:?}",
-                    lang,
-                    pair[0],
-                    pair[1]
-                );
-            }
-
-            // Verify misses above bar, in gap between pills, and far right of pills
-            assert_eq!(
-                pick_hud_button_in_viewport(vw, vh, lang, 100.0, 200.0),
-                None
-            );
-            let gap_x = (buttons[0].x + buttons[0].w + buttons[1].x) * 0.5;
-            let gap_y = buttons[0].y + buttons[0].h * 0.5;
-            assert_eq!(
-                pick_hud_button_in_viewport(vw, vh, lang, gap_x, gap_y),
-                None
-            );
-            let far_right_x = buttons.last().unwrap().x + buttons.last().unwrap().w + 50.0;
-            assert_eq!(
-                pick_hud_button_in_viewport(vw, vh, lang, far_right_x, gap_y),
-                None
-            );
         }
     }
 
